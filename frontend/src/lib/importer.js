@@ -34,8 +34,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
       const rawDesc = row.title || row.Descrição || row.descricao || '';
       const rawData = row.date || row.Data || row.data;
       
-      let valStr = rawValor.toString().replace(/\./g, '').replace(',', '.');
-      let valorNum = parseFloat(valStr);
+      let valorNum = parseValor(rawValor);
       
       let tipo = 'despesa';
       let descLower = rawDesc.toLowerCase();
@@ -49,7 +48,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
       }
       
       return {
-        data: rawData,
+        data: parseData(rawData),
         descricao: rawDesc,
         valor: Math.abs(valorNum),
         tipo_transacao: tipo
@@ -184,4 +183,34 @@ ${transacoesComIA.map(x => `- ${x.descricao}`).join('\n')}`;
     duplicados: 0,
     importacao_id: importacao?.id
   };
+}
+
+/**
+ * Converte o valor do extrato em número.
+ * - Com vírgula = formato brasileiro: "1.234,56" -> 1234.56
+ * - Sem vírgula = formato do Nubank (ponto decimal): "23.45" -> 23.45
+ */
+export function parseValor(raw) {
+  let s = String(raw ?? '').trim().replace(/[R$\s]/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  return parseFloat(s);
+}
+
+/**
+ * Normaliza a data para AAAA-MM-DD (formato que o banco espera).
+ * Aceita "2026-12-01", "01/12/2026" e "01/12/26". Data inválida vira null (linha é ignorada).
+ */
+export function parseData(raw) {
+  const s = String(raw ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (m) {
+    const ano = m[3].length === 2 ? `20${m[3]}` : m[3];
+    const mes = m[2].padStart(2, '0'), dia = m[1].padStart(2, '0');
+    if (Number(mes) < 1 || Number(mes) > 12 || Number(dia) < 1 || Number(dia) > 31) return null;
+    return `${ano}-${mes}-${dia}`;
+  }
+  return null;
 }

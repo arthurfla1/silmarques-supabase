@@ -18,6 +18,18 @@ const supabaseAnonKey = (rawKey.startsWith('sb_publishable_') || rawKey.startsWi
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+/**
+ * Cliente separado, sem guardar sessão, usado só para o Administrador cadastrar um
+ * membro novo. Assim o signUp do membro NÃO troca o login de quem está cadastrando.
+ */
+let clienteCadastro = null;
+export const getClienteCadastro = () => {
+  clienteCadastro ||= createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'sm-cadastro-membro' },
+  });
+  return clienteCadastro;
+};
+
 export const uploadFile = async (folder, file) => {
   const fileExt = file.name.split('.').pop();
   const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${fileExt}`;

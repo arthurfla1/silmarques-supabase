@@ -4,11 +4,16 @@ export const fmtDate = (d) => {
 };
 export const fmtMoney = (v) =>
   (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-export const todayStr = () => new Date().toISOString().slice(0, 10);
+// Datas no fuso LOCAL (toISOString() usa UTC e, depois das 21h no Brasil, já seria "amanhã").
+export const localDateStr = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+export const todayStr = () => localDateStr();
 export const addDays = (n) => {
   const d = new Date();
   d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  return localDateStr(d);
 };
 export const daysUntil = (dateStr) => {
   if (!dateStr) return null;

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { dashboardApi } from '../api/db';
 import { Receipt, ShoppingCart, Package, Sparkles, Car, FileText, Award, Bell, CheckCircle2, AlertCircle, AlertTriangle, DollarSign } from 'lucide-react';
 import { Card, SectionHeader, Metric, EmptyState, Badge, Row, HealthRing, LoadingScreen, ErrorBanner } from '../components/ui';
-import { fmtMoney } from '../lib/constants';
+import { fmtMoney, todayStr } from '../lib/constants';
 
 export function ProtectedRoute({ children }) {
   const { user, profile, loading } = useAuth();
@@ -52,7 +52,7 @@ export function DashboardPage() {
     return d.responsavel === profile?.nome;
   });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   const now = new Date();
   
   let pStart, pEnd;
@@ -85,10 +85,12 @@ export function DashboardPage() {
     return d >= pStart && d <= pEnd;
   });
 
+  // Gastos = só despesas. Receitas (salário) e transferências (pagamento de fatura) não entram.
+  const despesasNoPeriodo = contasNoPeriodo.filter(c => (c.tipo_transacao || 'despesa') === 'despesa');
   const financeiro = {
-    gastos_mes: contasNoPeriodo.reduce((s, c) => s + Number(c.valor), 0),
-    gastos_pagos: contasNoPeriodo.filter(c => c.status === 'paga').reduce((s, c) => s + Number(c.valor), 0),
-    gastos_pendentes: contasNoPeriodo.filter(c => c.status !== 'paga').reduce((s, c) => s + Number(c.valor), 0)
+    gastos_mes: despesasNoPeriodo.reduce((s, c) => s + Number(c.valor), 0),
+    gastos_pagos: despesasNoPeriodo.filter(c => c.status === 'paga').reduce((s, c) => s + Number(c.valor), 0),
+    gastos_pendentes: despesasNoPeriodo.filter(c => c.status !== 'paga').reduce((s, c) => s + Number(c.valor), 0)
   };
 
   // Only show these in Geral view since they don't belong to individuals

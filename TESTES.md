@@ -1,0 +1,55 @@
+# Testes automatizados — Família SilMarques
+
+A regra do projeto: **toda mudança passa pela conferência antes de subir.**
+Melhoria nova → roda os testes → se tudo passar, sobe. Se algo que funcionava quebrou, o teste aponta onde.
+
+## Como rodar
+
+```bash
+cd frontend
+npm run check       # testes do app + build de produção (o principal, ~20 s)
+npm test            # só os testes do app
+npm run test:watch  # fica rodando e repete a cada arquivo salvo (bom enquanto programa)
+npm run test:db     # migrations + segurança do banco (precisa de PostgreSQL e bash)
+```
+
+No GitHub isso roda sozinho a cada `push` (`.github/workflows/testes.yml`). Se aparecer um ✗ vermelho no commit, algo quebrou.
+
+Os testes **nunca tocam no Supabase de verdade**: o app usa um banco falso em memória (`frontend/src/test/supabaseMock.js`) e o teste do banco sobe um PostgreSQL descartável.
+
+## O que é testado
+
+| Arquivo | O que confere |
+|---|---|
+| `src/lib/constants.test.js` | Formatação de data e dinheiro, contagem de dias, listas fixas, exportação CSV |
+| `src/api/db.test.js` | Toda a camada de banco: login, cadastro, convites, CRUD de cada módulo, campos protegidos, cálculos do dashboard e dos relatórios |
+| `src/lib/importer.test.js` | Importação de extrato Nubank (cartão e conta), regras de categoria, Gemini (com resposta boa, ruim e fora do ar) |
+| `src/lib/pdfGenerator.test.js` | PDF da Ordem de Serviço e do relatório do veículo, junção de anexos, anexo quebrado |
+| `src/lib/supabase.test.js` | Leitura das variáveis de ambiente, upload/remoção de arquivos |
+| `src/components/ui.test.jsx` | Componentes de tela e o hook `useApiList` |
+| `src/App.test.jsx` | As 15 páginas abrem sem erro, login obrigatório, menu por permissão, bloqueio de URL, tema, sair |
+| `src/pages/AuthPages.test.jsx` | Login, cadastro, convite, recuperar e redefinir senha |
+| `src/pages/ModulePages.test.jsx` | Fluxos de cada módulo: criar conta, importar extrato, estoque +/−, lista de compras, concluir limpeza, manutenção, PDF, documentos, patrimônio, aprovar membro, relatórios |
+| `supabase/tests/10_rls.test.sql` | Aplica todas as migrations e confere: cada casa só vê os próprios dados, itens "Individual" são privados, ninguém se promove nem troca de casa, pendente não vê nada antes de ser aprovado, cadastro/convite/novo membro pelas funções seguras, regras (CHECK), gatilhos e storage |
+
+## Bugs conhecidos (marcados nos testes)
+
+Quando aparecer um bug que ainda não dá para corrigir, escreva o teste do comportamento **certo** e marque como
+`it.fails(...)` (app) ou `teste.bug(...)` (banco). Ele **passa enquanto o bug existir**. Quando o bug for corrigido,
+o teste "falha" de propósito para avisar: aí é só trocar `it.fails` → `it` (ou `teste.bug` → `teste.ok`).
+
+Hoje não há nenhum bug conhecido aberto. Os 10 encontrados em 11/12/2026 foram corrigidos e viraram testes normais.
+Para conferir: `grep -rn "it.fails\|teste.bug(" frontend/src supabase/tests/10_rls.test.sql`
+
+## Ao adicionar uma melhoria
+
+1. Faça a mudança.
+2. Rode `npm run check`. Se algo falhar, veja se foi quebra de verdade ou se o teste precisa refletir o novo comportamento.
+3. Escreva pelo menos um teste para a funcionalidade nova (copie o padrão de um parecido em `ModulePages.test.jsx` ou `db.test.js`).
+4. Mudou o banco? Crie a migration nova em `supabase/migrations/` e rode `npm run test:db`.
+5. Tudo verde → commit e push.
+
+## Dados de exemplo
+
+Os testes usam uma família fictícia em `frontend/src/test/fixtures.js` (contas, estoque, veículo etc.),
+com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes é `America/Fortaleza`.

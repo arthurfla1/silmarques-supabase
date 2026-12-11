@@ -738,7 +738,9 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
         throw new Error('Nenhuma transação selecionada para importação.');
       }
       
-      const { error } = await supabase.from('contas').insert(transacoesSelecionadas);
+      // "selected" e "justificativa" são só da tela de prévia; a tabela contas não tem essas colunas.
+      const linhas = transacoesSelecionadas.map(({ selected, justificativa, ...t }) => t);
+      const { error } = await supabase.from('contas').insert(linhas);
       if (error) throw error;
       
       if (preview.importacao_id) {
@@ -1363,7 +1365,7 @@ export function ComprasPage() {
 
   const archiveComprados = async () => {
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayStr();
       await Promise.all(comprados.map(c => comprasApi.update(c.id, { arquivado: true, data_compra: today })));
       reload();
     } catch(e) { setActionError(e.message); }

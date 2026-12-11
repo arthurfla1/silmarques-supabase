@@ -5,7 +5,8 @@
  * Cada função lança um Error se a query falhar, com a mensagem
  * do Supabase, para facilitar o tratamento de erro no frontend.
  */
-import { supabase } from '../lib/supabase';
+import { supabase, getClienteCadastro } from '../lib/supabase';
+import { todayStr } from '../lib/constants';
 
 // ── helper ──────────────────────────────────────────────────
 function check({ data, error }) {
@@ -26,25 +27,20 @@ export const authApi = {
 
     const userId = data.user.id;
 
-    let householdId = inviteHouseholdId;
-
-    if (!householdId) {
-      // 2. Cria a household
-      const household = check(
-        await supabase.from('households').insert({ nome: householdNome }).select().single()
-      );
-      householdId = household.id;
+    // 2. Residência e permissão só mudam por funções seguras do banco (migration 015):
+    //    com convite -> entra como Morador pendente; sem convite -> cria a casa e vira Administrador.
+    if (inviteHouseholdId) {
+      check(await supabase.rpc('entrar_por_convite', { p_household: inviteHouseholdId }));
+    } else {
+      check(await supabase.rpc('criar_residencia', { p_nome: householdNome }));
     }
 
-    // 3. Atualiza o perfil gerado pelo trigger com household_id e dados extras
+    // 3. Dados pessoais (campos livres do próprio perfil)
     check(
       await supabase.from('profiles').update({
-        household_id: householdId,
         nome,
         telefone: telefone || null,
         funcao: funcao || null,
-        permissao: inviteHouseholdId ? 'Morador' : 'Administrador',
-        status: inviteHouseholdId ? 'pendente' : 'aprovado',
         avatar_url: avatar_url || null,
       }).eq('id', userId)
     );
@@ -91,19 +87,24 @@ export const authApi = {
     const profile = await authApi.getProfile();
     if (!profile?.household_id) throw new Error('Household não encontrada');
 
-    const { data, error } = await supabase.auth.signUp({
+    // Cria o login do membro num cliente separado, para não deslogar o Administrador.
+    const { data, error } = await getClienteCadastro().auth.signUp({
       email, password, options: { data: { nome } }
     });
     if (error) throw new Error(error.message);
 
+    // Coloca o membro na casa com a permissão escolhida (função segura, só Administrador).
+    check(await supabase.rpc('vincular_membro', {
+      p_user: data.user.id,
+      p_permissao: permissao || 'Morador',
+      p_modulos: modulos || null,
+    }));
+
     check(await supabase.from('profiles').update({
-      household_id: profile.household_id,
       nome,
       telefone: telefone || null,
       funcao: funcao || null,
-      permissao: permissao || 'Morador',
       avatar_url: avatar_url || null,
-      modulos: modulos || null,
     }).eq('id', data.user.id));
 
     return check(await supabase.from('profiles').select('*').eq('id', data.user.id).single());
@@ -197,7 +198,7 @@ export const limpezaApi = {
       await supabase.from('limpeza').update({
         status: 'concluida',
         tempo_gasto,
-        data_conclusao: new Date().toISOString().slice(0, 10),
+        data_conclusao: todayStr(),
       }).eq('id', id).select().single()
     );
   },
@@ -267,7 +268,7 @@ export const investimentosApi = makeTableApi('investimentos', 'created_at');
 export const dashboardApi = {
   async resumo() {
     const household_id = await getHouseholdId();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayStr();
 
     const [
       { data: contas }, { data: cartoes }, { data: estoque }, { data: limpeza },
@@ -292,9 +293,12 @@ export const dashboardApi = {
     const contasPendentes = (contas || []).filter(c => c.status !== 'paga');
     const contasVencidas = contasPendentes.filter(c => daysDiff(c.vencimento) < 0).map(c => ({ ...c, dias: daysDiff(c.vencimento) }));
     const contasProximas = contasPendentes.filter(c => { const d = daysDiff(c.vencimento); return d !== null && d >= 0 && d <= 7; }).map(c => ({ ...c, dias: daysDiff(c.vencimento) })).sort((a, b) => a.dias - b.dias);
-    const gastosMes = (contas || []).reduce((s, c) => { const d = new Date(c.vencimento); const n = new Date(); return d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear() ? s + Number(c.valor) : s; }, 0);
-    const gastosPagos = (contas || []).filter(c => c.status === 'paga').reduce((s, c) => s + Number(c.valor), 0);
-    const gastosPendentes = contasPendentes.reduce((s, c) => s + Number(c.valor), 0);
+    // "Gastos" = só despesas (receitas e transferências, como pagamento de fatura, ficam de fora).
+    const isDespesa = (c) => (c.tipo_transacao || 'despesa') === 'despesa';
+    const mesAtual = today.slice(0, 7);
+    const gastosMes = (contas || []).filter(c => isDespesa(c) && (c.vencimento || '').slice(0, 7) === mesAtual).reduce((s, c) => s + Number(c.valor), 0);
+    const gastosPagos = (contas || []).filter(c => isDespesa(c) && c.status === 'paga').reduce((s, c) => s + Number(c.valor), 0);
+    const gastosPendentes = contasPendentes.filter(isDespesa).reduce((s, c) => s + Number(c.valor), 0);
 
     const itensFalta = (estoque || []).filter(i => Number(i.quantidade) <= Number(i.minimo)).map(i => ({ ...i }));
     const itensVencendo = (estoque || []).filter(i => { const d = daysDiff(i.validade); return d !== null && d >= 0 && d <= 5; }).map(i => ({ ...i, dias: daysDiff(i.validade) }));

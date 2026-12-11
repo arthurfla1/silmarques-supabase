@@ -88,6 +88,15 @@ silmarques-supabase/
 
 ## Atualizar o site (após mudanças no código)
 
+Antes de subir qualquer mudança, rode a conferência (ver [TESTES.md](TESTES.md)):
+
+```bash
+cd frontend
+npm run check      # ~20 s: todos os testes + build de produção
+```
+
+Se aparecer `failed`, **não suba** — algo que funcionava quebrou.
+
 ```bash
 git add .
 git commit -m "descrição da mudança"

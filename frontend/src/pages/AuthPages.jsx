@@ -77,9 +77,9 @@ export function SignupPage() {
 
   useEffect(() => {
     if (inviteId) {
-      supabase.from('households').select('nome').eq('id', inviteId).single().then(({ data }) => {
-        if (data?.nome) {
-          setHouseholdName(data.nome);
+      supabase.rpc('nome_residencia_convite', { p_household: inviteId }).then(({ data }) => {
+        if (data) {
+          setHouseholdName(data);
         } else {
           setHouseholdName('Residência Convidada');
         }

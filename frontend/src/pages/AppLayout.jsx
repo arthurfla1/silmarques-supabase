@@ -37,7 +37,7 @@ const isModuleAllowed = (profile, to) => {
   const modId = to === '/' ? 'inicio' : to.replace('/', '');
   if (profile.modulos !== undefined && profile.modulos !== null && profile.modulos.trim() !== '') {
     if (modId === 'inicio') return true;
-    return profile.modulos.split(',').includes(modId);
+    return profile.modulos.split(',').map(m => m.trim()).includes(modId);
   }
   const role = profile.permissao || 'Morador';
   const navItem = NAV.find(item => item.to === to);
@@ -100,8 +100,8 @@ export default function AppLayout() {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const location = useLocation();
 
-  const userRole = profile?.permissao || 'Morador';
-  const allowedNav = NAV.filter(item => item.roles.includes(userRole));
+  // Mesma regra para o menu e para o bloqueio de URL: acesso personalizado (modulos) ou permissão.
+  const allowedNav = NAV.filter(item => isModuleAllowed(profile, item.to));
   
   // Calculate allowed mobile bottom items
   const allowedBottom = BOTTOM.filter(to => allowedNav.some(n => n.to === to));
