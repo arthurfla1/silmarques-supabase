@@ -76,6 +76,43 @@ describe('Contas', () => {
     expect(screen.queryByText('Salário Arthur')).toBeNull();
   });
 
+  describe('histórico: filtro de data', () => {
+    const antigo = (id, descricao, vencimento) => ({ id, household_id: HH, descricao, categoria: '🛒 Supermercado', valor: 10, vencimento, status: 'paga', visibilidade: 'Geral', tipo_transacao: 'despesa' });
+    const linhas = () => screen.getAllByTestId('linha-lancamento').map(l => l.querySelector('.hc-desc').textContent);
+
+    it('o filtro de data fica na barra do histórico; meses com lançamentos e datas escolhidas', async () => {
+      sb().db.contas.push(antigo('a1', 'Feira de março', '2025-03-10'), antigo('a2', 'Feira de abril', '2025-04-02'), antigo('a3', 'Mercado abril', '2025-04-28'));
+      app = await renderApp('/contas');
+      await app.user.click(screen.getByRole('button', { name: 'Histórico de Contas' }));
+      const periodo = screen.getByLabelText('Período');
+      expect(within(periodo).getByRole('option', { name: 'abr/2025' })).toBeInTheDocument();
+      expect(within(periodo).getByRole('option', { name: 'mar/2025' })).toBeInTheDocument();
+
+      setValue(periodo, 'm:2025-04');
+      expect(linhas().sort()).toEqual(['Feira de abril', 'Mercado abril']);
+      expect(screen.getByTestId('intervalo-periodo')).toHaveTextContent('01/04/2025 a 30/04/2025');
+
+      setValue(periodo, 'custom');
+      setValue(screen.getByLabelText('Data inicial'), '2025-03-01');
+      setValue(screen.getByLabelText('Data final'), '2025-04-10');
+      expect(linhas().sort()).toEqual(['Feira de abril', 'Feira de março']);
+      expect(screen.getByTestId('resumo-filtro')).toHaveTextContent('2 lançamentos');
+
+      setValue(periodo, 'todos');
+      expect(linhas()).toEqual(expect.arrayContaining(['Feira de março', 'Mercado abril', 'Salário Arthur']));
+      // o filtro antigo de período (faixa de cima) não existe mais
+      expect(screen.queryByRole('button', { name: 'Especificar Período' })).toBeNull();
+    });
+
+    it('sem lançamentos no mês atual, abre no mês mais recente que tem', async () => {
+      sb().db.contas = [antigo('b1', 'Só em agosto', '2025-08-15'), antigo('b2', 'Julho', '2025-07-01')];
+      app = await renderApp('/contas');
+      await app.user.click(screen.getByRole('button', { name: 'Histórico de Contas' }));
+      expect(screen.getByLabelText('Período')).toHaveValue('m:2025-08');
+      expect(linhas()).toEqual(['Só em agosto']);
+    });
+  });
+
   describe('histórico: buscar, agrupar e mudar em lote', () => {
     const pix = (id, nome, valor) => ({ id, household_id: HH, descricao: `PAGAMENTO DE PIX QR CODE - ${nome}`, categoria: '✨ Outros', valor, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'despesa', categoria_confirmada: false, origem_importacao: 'pdf', banco: 'Itaú', forma: 'Pix' });
     const abrir = async () => {

@@ -9,6 +9,7 @@ import { InvestimentosView } from './InvestimentosView';
 import { DashboardContasView } from './DashboardContasView';
 import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/CartaoVisual';
 import { HistoricoContas } from '../components/HistoricoContas';
+import { intervaloDoPeriodo, filtrarPorPeriodo, mesesComLancamentos } from '../lib/criterios';
 import { useImportacao } from '../context/ImportacaoContext';
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
@@ -66,7 +67,18 @@ export function ContasPage() {
   const [regras, setRegras] = useState([]);
   const [erroLote, setErroLote] = useState('');
   useEffect(() => { regrasApi.list().then(setRegras).catch(() => setRegras([])); }, []);
-  const [periodo, setPeriodo] = useState('mes'); // 'mes', 'trimestre', 'ano', 'custom', 'todos'
+  // Período do histórico: 'mes', 'mes_anterior', '30d', '3m', 'ano', 'm:AAAA-MM', 'custom', 'todos'
+  const [periodo, setPeriodoEstado] = useState('mes');
+  const periodoTocado = React.useRef(false);
+  const setPeriodo = (p) => { periodoTocado.current = true; setPeriodoEstado(p); };
+  // Abre no mês atual; se ele não tiver lançamentos, no mês mais recente que tem (até o usuário escolher outro).
+  useEffect(() => {
+    if (periodoTocado.current || !contas.length) return;
+    const hoje = new Date();
+    const atual = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+    const meses = mesesComLancamentos(contas);
+    setPeriodoEstado(meses.length && !meses.includes(atual) ? `m:${meses[0]}` : 'mes');
+  }, [contas]);
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -88,43 +100,15 @@ export function ContasPage() {
   if (loading || loadingCartoes || loadingInv) return <LoadingScreen label="Carregando dados..."/>;
   if (error || errorInv) return <ErrorBanner message={error || errorInv} onRetry={reload}/>;
 
-  const getPeriodRange = () => {
-    const now = new Date();
-    let start = null;
-    let end = null;
-    
-    if (periodo === 'mes') {
-      start = new Date(now.getFullYear(), now.getMonth(), 1);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    } else if (periodo === 'trimestre') {
-      start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    } else if (periodo === 'ano') {
-      start = new Date(now.getFullYear(), 0, 1);
-      end = new Date(now.getFullYear(), 11, 31);
-    } else if (periodo === 'custom') {
-      if (dataInicio) start = new Date(dataInicio + 'T00:00:00');
-      if (dataFim) end = new Date(dataFim + 'T23:59:59');
-    }
-    return { start, end };
-  };
-
-  const { start, end } = getPeriodRange();
-  
   const contasVisiveis = contas.filter(c => {
     if (visao === 'Geral') return c.visibilidade === 'Geral';
     if (visao === 'Individual') return c.visibilidade === 'Individual';
     return true;
   });
 
-  const contasFiltradasPorPeriodo = contasVisiveis.filter(c => {
-    if (periodo === 'todos') return true;
-    if (!c.vencimento) return true;
-    const date = new Date(c.vencimento + 'T00:00:00');
-    if (start && date < start) return false;
-    if (end && date > end) return false;
-    return true;
-  });
+  const intervalo = intervaloDoPeriodo(periodo, { inicio: dataInicio, fim: dataFim });
+  const contasFiltradasPorPeriodo = filtrarPorPeriodo(contasVisiveis, intervalo);
+  const mesesComDados = mesesComLancamentos(contasVisiveis);
 
   // Edição em lote / rápida do histórico: grava e atualiza a lista sem recarregar a página.
   const alterarVarios = async (ids, alteracao) => {
@@ -200,7 +184,7 @@ export function ContasPage() {
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16, background: 'var(--sm-surface)', border: '1px solid var(--sm-border)', borderRadius: 'var(--radius-lg)', padding: 14 }}>
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--sm-text)' }}>Visão:</span>
-        <div style={{ display: 'flex', gap: 8, marginRight: 16, borderRight: activeTab === 'contas' ? '1px solid var(--sm-border)' : 'none', paddingRight: 16 }}>
+        <div style={{ display: 'flex', gap: 8 }}>
           {['Geral', 'Individual'].map(v => (
             <button
               key={v}
@@ -222,56 +206,7 @@ export function ContasPage() {
           ))}
         </div>
         
-        {activeTab === 'contas' && (
-          <>
-            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--sm-text)' }}>Período:</span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {[
-                { id: 'mes', label: '1 Mês' },
-                { id: 'trimestre', label: 'Trimestral' },
-                { id: 'ano', label: 'Anual' },
-                { id: 'custom', label: 'Especificar Período' },
-                { id: 'todos', label: 'Todos' }
-              ].map(p => (
-                <button
-                  key={p.id}
-                  onClick={() => setPeriodo(p.id)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 8,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    border: '1px solid var(--sm-border)',
-                    background: periodo === p.id ? 'var(--sm-red)' : 'var(--sm-bg)',
-                    color: periodo === p.id ? '#fff' : 'var(--sm-text-soft)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s'
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            
-            {periodo === 'custom' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                <Input
-                  type="date"
-                  value={dataInicio}
-                  onChange={e => setDataInicio(e.target.value)}
-                  style={{ width: 130, padding: '6px 10px', fontSize: 12.5 }}
-                />
-                <span style={{ fontSize: 12.5, color: 'var(--sm-text-soft)' }}>até</span>
-                <Input
-                  type="date"
-                  value={dataFim}
-                  onChange={e => setDataFim(e.target.value)}
-                  style={{ width: 130, padding: '6px 10px', fontSize: 12.5 }}
-                />
-              </div>
-            )}
-          </>
-        )}
+
       </div>
 
       {activeTab === 'dashboard' && (
@@ -320,6 +255,12 @@ export function ContasPage() {
       <HistoricoContas
         contas={contasFiltradasPorPeriodo}
         todasContas={contasVisiveis}
+        periodo={periodo}
+        onPeriodo={setPeriodo}
+        datas={{ inicio: dataInicio, fim: dataFim }}
+        onDatas={({ inicio, fim }) => { if (inicio !== undefined) setDataInicio(inicio); if (fim !== undefined) setDataFim(fim); }}
+        intervalo={intervalo}
+        mesesComDados={mesesComDados}
         regras={regras}
         onAlterarVarios={alterarVarios}
         onSalvarRegra={salvarRegra}

@@ -110,3 +110,8 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 - Abre as 14 telas (login, início, contas: dashboard/histórico/cartões/investimentos, compras, estoque, limpeza, veículos, documentos, patrimônio, família, relatórios) em computador, tablet e celular, claro e escuro, e falha se:
   a tela der erro; houver rolagem para o lado; algo sair da tela; texto vazar da própria caixa; texto menor que 10,5 px; botão/campo menor que 30×30 px no celular.
 - Fotos de todas as telas em `frontend/visual/capturas/telas/`.
+
+### Filtro de data do histórico
+- Fica na barra do histórico (ao lado da busca): Este mês, Mês passado, Últimos 30 dias, Últimos 3 meses, Este ano, Todo o período, Escolher datas, e os meses que têm lançamentos.
+- Abre no mês atual; se ele estiver vazio, no mês mais recente com lançamentos. O intervalo aparece no resumo ("01/04/2025 a 30/04/2025").
+- `criterios.test.js` confere os intervalos (inclusive fevereiro bissexto e datas com uma ponta aberta); `ModulePages.test.jsx` confere o filtro na tela.

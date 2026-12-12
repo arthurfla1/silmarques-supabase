@@ -74,3 +74,38 @@ describe('natureza escolhida -> o que é gravado', () => {
     expect(tipoDaNatureza('receita')).toBe('receita');
   });
 });
+
+import { intervaloDoPeriodo, filtrarPorPeriodo, mesesComLancamentos, rotuloDoIntervalo, nomeDoMes } from './criterios';
+
+describe('filtro de data do histórico', () => {
+  const hoje = new Date(2026, 11, 12); // 12/12/2026
+  it.each([
+    ['mes', '2026-12-01', '2026-12-31'],
+    ['mes_anterior', '2026-11-01', '2026-11-30'],
+    ['30d', '2026-11-13', '2026-12-12'],
+    ['3m', '2026-10-01', '2026-12-31'],
+    ['ano', '2026-01-01', '2026-12-31'],
+    ['m:2026-02', '2026-02-01', '2026-02-28'],
+    ['m:2024-02', '2024-02-01', '2024-02-29'], // bissexto
+    ['todos', null, null],
+  ])('%s', (p, inicio, fim) => expect(intervaloDoPeriodo(p, {}, hoje)).toEqual({ inicio, fim }));
+
+  it('datas escolhidas (podendo deixar uma ponta aberta)', () => {
+    expect(intervaloDoPeriodo('custom', { inicio: '2026-11-05', fim: '2026-11-20' }, hoje)).toEqual({ inicio: '2026-11-05', fim: '2026-11-20' });
+    expect(intervaloDoPeriodo('custom', { inicio: '2026-11-05' }, hoje)).toEqual({ inicio: '2026-11-05', fim: null });
+  });
+
+  it('filtra pelas pontas (incluídas) e lista os meses com lançamentos', () => {
+    const l = [{ vencimento: '2026-11-04' }, { vencimento: '2026-11-05' }, { vencimento: '2026-11-20' }, { vencimento: '2026-11-21' }, { vencimento: '2025-01-10' }];
+    expect(filtrarPorPeriodo(l, { inicio: '2026-11-05', fim: '2026-11-20' }).map(c => c.vencimento)).toEqual(['2026-11-05', '2026-11-20']);
+    expect(filtrarPorPeriodo(l, { inicio: null, fim: null })).toHaveLength(5);
+    expect(mesesComLancamentos(l)).toEqual(['2026-11', '2025-01']);
+    expect(nomeDoMes('2026-11')).toBe('nov/2026');
+  });
+
+  it('rótulo do intervalo', () => {
+    expect(rotuloDoIntervalo({ inicio: '2026-12-01', fim: '2026-12-31' })).toBe('01/12/2026 a 31/12/2026');
+    expect(rotuloDoIntervalo({ inicio: '2026-12-01', fim: null })).toBe('a partir de 01/12/2026');
+    expect(rotuloDoIntervalo({ inicio: null, fim: null })).toBe('todo o período');
+  });
+});

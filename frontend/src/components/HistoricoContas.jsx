@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Search, SlidersHorizontal, CheckCircle2, Circle, Edit2, Trash2, Layers, List, X, Wand2, ChevronDown, ChevronUp } from 'lucide-react';
+import { CalendarDays, Search, SlidersHorizontal, CheckCircle2, Circle, Edit2, Trash2, Layers, List, X, Wand2, ChevronDown, ChevronUp } from 'lucide-react';
 import { Card, Badge, Btn, Input, Select, IconBtn, EmptyState, ErrorBanner } from './ui';
 import { Receipt } from 'lucide-react';
 import { fmtMoney, fmtDate, situacaoDe, acaoDeMarcar, totaisPorNatureza } from '../lib/constants';
 import {
   NATUREZAS_EDITAVEIS, naturezaEditavel, categoriasDaNatureza, alteracaoParaNatureza, tipoDaNatureza,
   FILTROS_VAZIOS, aplicarFiltros, filtrosAtivos, opcoesDe, agruparParecidos, textoDaRegra, pegaPelaRegra,
+  PERIODOS_RAPIDOS, nomeDoMes, rotuloDoIntervalo,
 } from '../lib/criterios';
 
 const NATUREZA_CHIPS = [
@@ -26,7 +27,7 @@ const rotuloCampo = { fontSize: 11.5, fontWeight: 600, color: 'var(--sm-text-sof
  * Histórico de lançamentos com busca, filtros, "agrupar parecidos" e edição em lote.
  * contas: já filtradas por visão e período. todasContas: todas da visão (para aplicar regra nos outros).
  */
-export function HistoricoContas({ contas, todasContas = contas, regras = [], onAlterarVarios, onSalvarRegra, onExcluirRegra, onToggle, onEditar, onExcluir }) {
+export function HistoricoContas({ contas, todasContas = contas, regras = [], periodo, onPeriodo, datas = {}, onDatas, intervalo, mesesComDados = [], onAlterarVarios, onSalvarRegra, onExcluirRegra, onToggle, onEditar, onExcluir }) {
   const [f, setF] = useState(FILTROS_VAZIOS);
   const [painel, setPainel] = useState(false);
   const [modo, setModo] = useState('lista'); // 'lista' | 'grupos'
@@ -67,6 +68,21 @@ export function HistoricoContas({ contas, todasContas = contas, regras = [], onA
           <Input aria-label="Buscar lançamento" placeholder="Buscar por descrição, categoria, banco ou valor (ex.: pix, ifood, 60,00)" value={f.busca}
             onChange={e => set('busca', e.target.value)} style={{ paddingLeft: 36 }} />
         </div>
+        {onPeriodo && (
+          <div style={{ position: 'relative', flex: '0 1 200px', minWidth: 170 }}>
+            <CalendarDays size={16} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--sm-text-faint)', pointerEvents: 'none' }} />
+            <Select aria-label="Período" value={periodo} onChange={e => { onPeriodo(e.target.value); setLimite(POR_PAGINA); }} style={{ paddingLeft: 36 }}>
+              <optgroup label="Rápido">
+                {PERIODOS_RAPIDOS.map(p => <option key={p.k} value={p.k}>{p.l}</option>)}
+              </optgroup>
+              {mesesComDados.length > 0 && (
+                <optgroup label="Meses com lançamentos">
+                  {mesesComDados.map(m => <option key={m} value={`m:${m}`}>{nomeDoMes(m)}</option>)}
+                </optgroup>
+              )}
+            </Select>
+          </div>
+        )}
         <button type="button" onClick={() => setPainel(p => !p)} aria-expanded={painel} style={{ ...chip(painel || nFiltros > 0), display: 'flex', alignItems: 'center', gap: 6 }}>
           <SlidersHorizontal size={15} /> Filtros{nFiltros ? ` (${nFiltros})` : ''}
         </button>
@@ -81,6 +97,15 @@ export function HistoricoContas({ contas, todasContas = contas, regras = [], onA
           <option value="valor_asc">Menor valor</option>
         </Select>
       </div>
+
+      {onPeriodo && periodo === 'custom' && (
+        <div data-testid="datas-periodo" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10, fontSize: 13, color: 'var(--sm-text-soft)' }}>
+          <span>De</span>
+          <Input type="date" aria-label="Data inicial" value={datas.inicio || ''} max={datas.fim || undefined} onChange={e => onDatas({ inicio: e.target.value })} style={{ width: 170 }} />
+          <span>até</span>
+          <Input type="date" aria-label="Data final" value={datas.fim || ''} min={datas.inicio || undefined} onChange={e => onDatas({ fim: e.target.value })} style={{ width: 170 }} />
+        </div>
+      )}
 
       {/* Natureza */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -144,6 +169,7 @@ export function HistoricoContas({ contas, todasContas = contas, regras = [], onA
       {/* Resumo do que está filtrado */}
       <div data-testid="resumo-filtro" style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5, color: 'var(--sm-text-soft)', marginBottom: 10 }}>
         <strong style={{ color: 'var(--sm-text)' }}>{filtradas.length} lançamentos</strong>
+        {intervalo && <span data-testid="intervalo-periodo" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><CalendarDays size={13} /> {rotuloDoIntervalo(intervalo)}</span>}
         {tot.despesas > 0 && <span>Despesas {fmtMoney(tot.despesas)}</span>}
         {tot.receitas > 0 && <span style={{ color: 'var(--sm-green)' }}>Receitas {fmtMoney(tot.receitas)}</span>}
         {(tot.guardado > 0 || tot.resgatado > 0) && <span style={{ color: 'var(--sm-blue)' }}>🐷 Guardado {fmtMoney(tot.guardado)} · Resgatado {fmtMoney(tot.resgatado)}</span>}
