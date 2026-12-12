@@ -56,7 +56,8 @@ describe('Contas', () => {
     const linha = (d) => screen.getByText(d).closest('[data-testid="linha-lancamento"]');
     expect(linha('Salário Arthur').textContent).toContain('Recebida');
     expect(linha('Salário Arthur').textContent).not.toMatch(/\bPaga\b/);
-    expect(screen.getByText('Salário Arthur').style.textDecoration).toBe('none'); // receita não fica riscada
+    // nada fica riscado (a situação já está no selo "Paga"/"Recebida"), para continuar legível
+    document.querySelectorAll('.hc-desc').forEach(el => expect(getComputedStyle(el).textDecoration).not.toContain('line-through'));
     expect(linha('SAÍDA - APLICACAO COFRINHOS').textContent).toContain('Guardado');
     expect(linha('PIX para minha outra conta').textContent).toContain('Realizada');
     expect(linha('Conta de Luz').textContent).toContain('Vencida');

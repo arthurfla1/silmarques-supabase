@@ -7,3 +7,5 @@ dist/
 .DS_Store
 Thumbs.db
 .vite/
+visual/capturas/
+visual/resultado/

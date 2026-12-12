@@ -90,3 +90,11 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 ### KPIs
 - Dashboard de contas: recebido/a receber, variação vs período anterior, % guardado do que recebeu, a pagar e vencido.
 - Início: só despesa gera alerta de conta vencida; KPIs de recebido, saldo e cofrinho.
+
+### Testes visuais (`npm run test:visual`, Playwright + Chrome instalado)
+- `frontend/visual/historico.html` mostra o histórico com lançamentos inventados (descrição longa, valor de R$ 128 mil, todas as naturezas).
+- Roda em computador (1280), tablet (820) e celular (390), nos temas claro e escuro, e confere:
+  sem rolagem para o lado; nenhuma parte da linha por cima da outra nem fora dela; valor em uma linha e inteiro;
+  selo de situação sem cortar; descrição mostrando pelo menos 24 letras; fontes ≥ 14/12 px; botões ≥ 32 px;
+  contraste WCAG (4,5:1 na descrição); no computador, linhas da mesma altura e colunas alinhadas; no celular, situação/valor/ações embaixo do texto.
+- As fotos ficam em `frontend/visual/capturas/` (fora do git) para conferir a olho.
