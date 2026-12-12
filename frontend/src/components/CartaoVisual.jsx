@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Edit2, Trash2, Wifi } from 'lucide-react';
-import { fmtMoney, CARTOES_BANCOS } from '../lib/constants';
+import { fmtMoney, CARTOES_BANCOS, valorNaFatura, faturaDoCartao } from '../lib/constants';
 
 // ── Cálculos usados pelo cartão e pelo painel ──────────────────────────────
 // Dias até a próxima vez que cair o dia `dia` do mês (0 = hoje).
@@ -23,16 +23,17 @@ export const melhorDiaCompra = (fechamento) => (Number(fechamento) % 31) + 1;
 
 export function resumoCartao(cartao, contas) {
   const doCartao = contas.filter(c => c.cartao_id === cartao.id);
-  const pendentes = doCartao.filter(c => c.status !== 'paga')
+  // Na fatura em aberto: compras (somam) e estornos/créditos (descontam). Pagamento da fatura não entra.
+  const pendentes = doCartao.filter(c => valorNaFatura(c) !== 0)
     .sort((a, b) => String(b.vencimento).localeCompare(String(a.vencimento)));
-  const fatura = pendentes.reduce((s, c) => s + Number(c.valor || 0), 0);
+  const fatura = faturaDoCartao(cartao.id, contas);
   const limite = Number(cartao.limite) || 0;
 
   const porCategoria = {};
-  pendentes.forEach(c => { const k = c.categoria || 'Sem categoria'; porCategoria[k] = (porCategoria[k] || 0) + Number(c.valor || 0); });
+  pendentes.filter(c => valorNaFatura(c) > 0).forEach(c => { const k = c.categoria || 'Sem categoria'; porCategoria[k] = (porCategoria[k] || 0) + Number(c.valor || 0); });
 
   const porMes = {};
-  doCartao.filter(c => c.status === 'paga' && c.vencimento).forEach(c => {
+  doCartao.filter(c => c.status === 'paga' && c.vencimento && c.tipo_transacao !== 'transferencia' && c.tipo_transacao !== 'receita').forEach(c => {
     const k = String(c.vencimento).slice(0, 7);
     porMes[k] = (porMes[k] || 0) + Number(c.valor || 0);
   });
@@ -143,7 +144,7 @@ export function CartaoVisual({ cartao, titular, disponivel, selecionado, onVerDe
       data-testid={`cartao-${cartao.id}`}
       onClick={() => setVirado(v => !v)}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setVirado(v => !v); } }}
-      style={{ perspective: 1000, aspectRatio: '1.586', cursor: 'pointer', outline: selecionado ? '2px solid var(--sm-text, #222)' : 'none', outlineOffset: 4, borderRadius: 18 }}
+      style={{ perspective: 1000, aspectRatio: '1.586', cursor: 'pointer', outline: selecionado ? '2px solid var(--sm-text)' : 'none', outlineOffset: 4, borderRadius: 18 }}
     >
       <div style={{ position: 'relative', width: '100%', height: '100%', transition: 'transform .6s', transformStyle: 'preserve-3d', transform: virado ? 'rotateY(180deg)' : 'none' }}>
         {/* Frente */}
@@ -215,9 +216,9 @@ const nomeMes = (aaaamm) => {
   const [a, m] = aaaamm.split('-').map(Number);
   return `${MESES[m - 1]}/${a}`;
 };
-const metrica = { background: 'var(--sm-surface)', borderRadius: 12, padding: '10px 14px' };
+const metrica = { background: 'var(--sm-bg)', border: '1px solid var(--sm-border)', borderRadius: 12, padding: '10px 14px' };
 const subtitulo = { fontSize: 13, color: 'var(--sm-text-soft)', margin: '0 0 6px', fontWeight: 600 };
-const linha = { display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '8px 0', borderTop: '1px solid var(--sm-border, rgba(0,0,0,.08))' };
+const linha = { display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '8px 0', borderTop: '1px solid var(--sm-border)', color: 'var(--sm-text)' };
 
 export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcluir, onFechar }) {
   const { banco } = aparencia(cartao);
@@ -225,7 +226,7 @@ export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcl
   const maiorCat = r.categorias[0]?.[1] || 1;
 
   return (
-    <section aria-label={`Detalhes do cartão ${cartao.nome}`} style={{ marginTop: 18, background: 'var(--sm-card, #fff)', border: '1px solid var(--sm-border, rgba(0,0,0,.08))', borderRadius: 16, padding: '16px 20px' }}>
+    <section aria-label={`Detalhes do cartão ${cartao.nome}`} style={{ marginTop: 18, background: 'var(--sm-surface)', color: 'var(--sm-text)', border: '1px solid var(--sm-border)', borderRadius: 16, padding: '16px 20px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
         <div style={{ fontWeight: 700, fontSize: 16 }}>{cartao.nome}{cartao.final_numero ? ` •••• ${cartao.final_numero}` : ''}</div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -253,7 +254,7 @@ export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcl
             : r.pendentes.map(c => (
               <div key={c.id} style={linha}>
                 <span>{c.descricao}<span style={{ color: 'var(--sm-text-soft)', fontSize: 12 }}> · {String(c.vencimento || '').split('-').reverse().slice(0, 2).join('/')}</span></span>
-                <span style={{ whiteSpace: 'nowrap' }}>{fmtMoney(c.valor)}</span>
+                <span style={{ whiteSpace: 'nowrap', color: c.tipo_transacao === 'receita' ? 'var(--sm-green)' : 'inherit' }}>{c.tipo_transacao === 'receita' ? '− ' : ''}{fmtMoney(c.valor)}</span>
               </div>
             ))}
         </div>
@@ -263,11 +264,11 @@ export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcl
             ? <div style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>Sem gastos em aberto.</div>
             : r.categorias.map(([cat, v]) => (
               <div key={cat} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, margin: '6px 0' }}>
-                <span style={{ width: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cat}</span>
-                <div style={{ flex: 1, height: 6, borderRadius: 3, background: 'var(--sm-surface)' }}>
+                <span style={{ width: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--sm-text)' }}>{cat}</span>
+                <div style={{ flex: 1, height: 6, borderRadius: 3, background: 'var(--sm-border)' }}>
                   <div style={{ width: `${Math.max(4, Math.round((v / maiorCat) * 100))}%`, height: '100%', borderRadius: 3, background: banco.cor }} />
                 </div>
-                <span style={{ whiteSpace: 'nowrap' }}>{fmtMoney(v)}</span>
+                <span style={{ whiteSpace: 'nowrap', color: 'var(--sm-text)' }}>{fmtMoney(v)}</span>
               </div>
             ))}
           <p style={{ ...subtitulo, marginTop: 16 }}>Faturas anteriores</p>

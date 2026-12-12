@@ -347,9 +347,11 @@ const PAGAMENTO_DE_FATURA = /pagamento (recebido|da fatura|de fatura|fatura|em l
 const MOVIMENTO_PROPRIO = /aplicacao|resgate|transf(erencia)? (entre contas|mesma titularidade)|guardado|caixinha|cofrinho|porquinho|compra de (bdr|acoes|cripto|nucoins)|venda de (bdr|acoes|cripto|nucoins)|reserva de ipo|limite adicional|valor mensal programado/;
 
 /** Decide receita / despesa / transferência a partir da direção e da descrição. */
-export function tipoDoLancamento(l, ehCartao) {
+export function tipoDoLancamento(l, ehCartao, titular = null) {
   const d = normalizar(l.descricao);
   if (PAGAMENTO_DE_FATURA.test(d) || MOVIMENTO_PROPRIO.test(d)) return 'transferencia';
+  // Pix/TED para a própria pessoa (outra conta dela): é transferência, não gasto nem renda.
+  if (titular && !ehCartao && d.includes(normalizar(titular))) return 'transferencia';
   if (ehCartao) return l.direcao === 'saida' ? 'despesa' : 'receita'; // entrada no cartão = estorno
   return l.direcao === 'entrada' ? 'receita' : 'despesa';
 }

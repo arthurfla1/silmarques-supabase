@@ -147,14 +147,31 @@ ${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
     expect(screen.getByTestId('conferencia-extrato').textContent.replace(/\s+/g, ' ')).toContain('Conferido com o resumo do extrato: entradas R$ 2.550,00 e saídas R$ 1.120,40');
   });
 
-  it('PDF de outro banco explica que é preciso exportar CSV ou OFX', async () => {
-    pdfMock.paginas = [{ largura: 595, itens: [{ x: 50, y: 50, s: 'Extrato Banco Qualquer' }] }];
+  it('PDF de outro banco: lê automaticamente e mostra a conferência pelos saldos', async () => {
+    const L = (y, ...cels) => cels.map(([x, s]) => ({ x, y, w: s.length * 5, s }));
+    pdfMock.paginas = [{ largura: 595, itens: [
+      ...L(40, [40, 'Data'], [100, 'Lançamentos'], [416, 'Valor (R$)'], [500, 'Saldo (R$)']),
+      ...L(60, [40, '03/11/2026'], [524, '90,00']),
+      ...L(80, [40, '03/11/2026'], [100, 'COMPRA DEBITO LOJA EXEMPLO'], [436, '-10,00']),
+      ...L(100, [40, '02/11/2026'], [524, '100,00']),
+    ] }];
     app = await renderApp('/contas');
     await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
     const m = modal('Importar Extrato Bancário');
     await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File(['%PDF'], 'extrato.pdf', { type: 'application/pdf' }));
     await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
-    expect(await screen.findByText(/exporte o extrato em CSV ou OFX/)).toBeInTheDocument();
+    await screen.findByText('COMPRA DEBITO LOJA EXEMPLO');
+    expect(screen.getByTestId('conferencia-extrato').textContent.replace(/\s+/g, ' ')).toContain('Conferido com os saldos do próprio extrato: de R$ 100,00 a R$ 90,00');
+  });
+
+  it('PDF sem nada reconhecível (e sem IA) explica o que fazer', async () => {
+    pdfMock.paginas = [{ largura: 595, itens: [{ x: 50, y: 50, w: 100, s: 'Documento qualquer' }] }];
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+    const m = modal('Importar Extrato Bancário');
+    await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' }));
+    await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
+    expect(await screen.findByText(/Não encontrei lançamentos neste PDF/)).toBeInTheDocument();
   });
 
   it('vários arquivos de uma vez: resumo por arquivo, repetido entre arquivos desmarcado', async () => {

@@ -26,7 +26,7 @@ export async function extrairPaginasPdf(file) {
       largura: vp.width,
       itens: tc.items
         .filter(i => i.str && i.str.trim())
-        .map(i => ({ x: i.transform[4], y: vp.height - i.transform[5], s: i.str.trim() })),
+        .map(i => ({ x: i.transform[4], y: vp.height - i.transform[5], w: i.width, s: i.str.trim() })),
     });
   }
   return paginas;
@@ -164,9 +164,22 @@ export function lerExtratoNubankPDF(paginas) {
 
   return {
     lancamentos: finais,
+    titular: titularDoPdf(paginas),
     formato: 'pdf',
     banco: { id: 'nubank', nome: 'Nubank (conta, PDF)', cartao: false },
     ehCartao: false,
     conferencia,
   };
+}
+
+/** Nome do titular: a linha de texto logo acima da que tem "CPF" na 1ª página. */
+export function titularDoPdf(paginas) {
+  const itens = [...(paginas[0]?.itens || [])].sort((a, b) => a.y - b.y || a.x - b.x);
+  const iCpf = itens.findIndex(i => /\bCPF\b/i.test(i.s));
+  if (iCpf <= 0) return null;
+  const yCpf = itens[iCpf].y;
+  const acima = itens.filter(i => i.y < yCpf - 2 && yCpf - i.y < 30);
+  const yNome = Math.max(...acima.map(i => i.y));
+  const nome = acima.filter(i => Math.abs(i.y - yNome) <= 3).map(i => i.s).join(' ').trim();
+  return /^[A-Za-zÀ-ÿ' ]{5,}$/.test(nome) && nome.trim().split(/\s+/).length >= 2 ? nome.trim() : null;
 }

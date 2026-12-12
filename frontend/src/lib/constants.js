@@ -214,3 +214,14 @@ export function downloadCSV(data, filename) {
   document.body.appendChild(a); a.click();
   document.body.removeChild(a); URL.revokeObjectURL(url);
 }
+
+// ── Fatura do cartão ────────────────────────────────────────
+// Quanto um lançamento pesa na fatura em aberto do cartão: compra soma, estorno/crédito
+// desconta, transferência (pagamento da fatura) e o que já foi pago não entram.
+export function valorNaFatura(c) {
+  if (!c || !c.cartao_id || c.status === 'paga') return 0;
+  if (c.tipo_transacao === 'transferencia') return 0;
+  return c.tipo_transacao === 'receita' ? -Number(c.valor || 0) : Number(c.valor || 0);
+}
+export const faturaDoCartao = (cartaoId, contas) =>
+  Math.max(0, Math.round(contas.filter(c => c.cartao_id === cartaoId).reduce((s, c) => s + valorNaFatura(c), 0) * 100) / 100);
