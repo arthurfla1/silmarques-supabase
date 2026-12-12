@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/contexts';
 import { authApi } from '../api/db';
 import { Modal, Field, Input, Btn, ErrorBanner, Avatar } from '../components/ui';
+import { ImportacaoProvider } from '../context/ImportacaoContext';
+import { ImportacaoGlobal } from '../components/RevisaoExtrato';
 const NAV = [
   { to:'/', label:'Início', icon:Home, end:true, roles:['Administrador','Morador','Colaborador'] },
   { to:'/contas', label:'Contas', icon:Receipt, roles:['Administrador','Morador'] },
@@ -115,6 +117,7 @@ export default function AppLayout() {
   }
 
   return (
+    <ImportacaoProvider>
     <div style={{ display:'flex', minHeight:'100vh' }}>
       {/* Desktop sidebar */}
       <div className="sm-sidebar" style={{ width:232, flexShrink:0, borderRight:'1px solid var(--sm-border)', position:'sticky', top:0, height:'100vh' }}>
@@ -194,7 +197,10 @@ export default function AppLayout() {
           .sm-content{padding:16px!important;}
         }
       `}</style>
+      {/* Importação de extrato em segundo plano: progresso, aviso de pronto e conferência */}
+      <ImportacaoGlobal/>
     </div>
+    </ImportacaoProvider>
   );
 }
 

@@ -213,7 +213,7 @@ describe('Contas — importação (seleção de linhas)', () => {
   it('desmarcar uma linha deixa ela de fora', async () => {
     app = await renderApp('/contas');
     await abrirPreviaImportacao(app);
-    const linha = screen.getByText('Padaria').closest('tr');
+    const linha = screen.getByText('Padaria').closest('[data-testid="linha-revisao"]');
     await app.user.click(within(linha).getByRole('checkbox'));
     await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
     await waitFor(() => expect(ultimaImportacao()).toBeTruthy());
@@ -237,7 +237,7 @@ ${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
     expect(formato).toContain('Bradesco');
     expect(formato).toContain('extrato de conta');
     expect(formato).toContain('1 já existiam');
-    const dup = screen.getAllByText('Supermercado do Mês').map(e => e.closest('tr')).find(Boolean);
+    const dup = screen.getAllByText('Supermercado do Mês').map(e => e.closest('[data-testid="linha-revisao"]')).find(Boolean);
     expect(within(dup).getByRole('checkbox')).not.toBeChecked();
     await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
     await waitFor(() => expect(ultimaImportacao()).toBeTruthy());
@@ -318,14 +318,24 @@ ${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
     expect(sb().db.contas.filter(c => ['Uber *Trip', 'Padaria'].includes(c.descricao))).toHaveLength(2);
   });
 
-  it('fechar a janela com a análise pronta pede confirmação', async () => {
+  it('fechar a conferência não perde nada: fica como "conferir depois"; descartar pede confirmação', async () => {
     app = await renderApp('/contas');
     await abrirPreviaImportacao(app);
-    window.confirm.mockReturnValueOnce(false);
-    const fechar = screen.getByRole('heading', { name: 'Importar Extrato Bancário' }).closest('.fadein').querySelector('button');
+    const fechar = screen.getByRole('heading', { name: 'Conferir lançamentos do extrato' }).closest('.fadein').querySelector('button');
     await app.user.click(fechar);
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Fechar sem salvar?'));
+    expect(screen.queryByText('Uber *Trip')).toBeNull();
+    const pilula = screen.getByTestId('importacao-flutuante');
+    expect(pilula).toHaveTextContent('Extrato pronto · conferir 2');
+    await app.user.click(pilula);
     expect(screen.getByText('Uber *Trip')).toBeInTheDocument();
+    window.confirm.mockReturnValueOnce(false);
+    await app.user.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Descartar esta leitura?'));
+    expect(screen.getByText('Uber *Trip')).toBeInTheDocument();
+    window.confirm.mockReturnValueOnce(true);
+    await app.user.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.queryByText('Uber *Trip')).toBeNull();
+    expect(screen.queryByTestId('importacao-flutuante')).toBeNull();
   });
 
   it('mesmo mês em duas vezes (dia 1–15 e depois o mês todo): a 2ª só grava o que é novo', async () => {
@@ -356,7 +366,7 @@ ${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
   it('o campo interno "selected" não vai para o banco', async () => {
     app = await renderApp('/contas');
     await abrirPreviaImportacao(app);
-    const linha = screen.getByText('Padaria').closest('tr');
+    const linha = screen.getByText('Padaria').closest('[data-testid="linha-revisao"]');
     const caixa = within(linha).getByRole('checkbox');
     await app.user.click(caixa);
     await app.user.click(caixa);

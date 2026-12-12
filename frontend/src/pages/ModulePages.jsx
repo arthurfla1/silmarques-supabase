@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon, TrendingUp, TrendingDown } from 'lucide-react';
 import { contasApi, regrasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
 import { supabase } from '../lib/supabase';
-import { processarVariosExtratos, salvarTransacoesImportadas } from '../lib/importer';
 import { useApiList } from '../hooks/useApiList';
 import { useFamilia } from '../context/contexts';
 import { useAuth } from '../context/AuthContext';
@@ -10,6 +9,7 @@ import { InvestimentosView } from './InvestimentosView';
 import { DashboardContasView } from './DashboardContasView';
 import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/CartaoVisual';
 import { HistoricoContas } from '../components/HistoricoContas';
+import { useImportacao } from '../context/ImportacaoContext';
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
 import { generateVehicleReport, generateOSReport } from '../lib/pdfGenerator';
@@ -71,7 +71,15 @@ export function ContasPage() {
   const [dataFim, setDataFim] = useState('');
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importCartao, setImportCartao] = useState(''); // "Importar fatura deste cartão" já escolhe o cartão
-  const [importModalStep, setImportModalStep] = useState(1);
+  const importacao = useImportacao();
+  // Lançamentos salvos pela conferência (que roda fora desta tela): recarrega a lista.
+  const versaoImport = importacao.versao;
+  useEffect(() => { if (versaoImport > 0) reload(); }, [versaoImport]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Se já tem uma leitura em andamento ou esperando conferência, o botão abre ela em vez de começar outra.
+  const abrirImportacao = (cartaoId = '') => {
+    if (importacao.job && importacao.job.status !== 'salva') { importacao.abrir(); return; }
+    setImportCartao(cartaoId); setImportModalOpen(true);
+  };
   const [activeTab, setActiveTab] = useState('dashboard');
   const [visao, setVisao] = useState('Geral');
   const { data:cartoes, setData:setCartoes, loading:loadingCartoes, error:errorCartoes, reload:reloadCartoes, saving:savingCartao, actionError:actionErrorCartao, save:saveCartao, remove:removeCartao } = useCRUD(cartoesApi);
@@ -168,7 +176,7 @@ export function ContasPage() {
       <SectionHeader title="Contas da casa" subtitle="Vencimentos, pagamentos e gastos por categoria."
         action={
           <div style={{ display:'flex', gap:10 }}>
-            <Btn variant="secondary" icon={Download} onClick={()=>{setImportCartao('');setImportModalStep(1);setImportModalOpen(true);}}>Importar Extrato</Btn>
+            <Btn variant="secondary" icon={Download} onClick={()=>abrirImportacao('')}>{importacao.job?.status === 'lendo' ? 'Lendo extrato...' : importacao.job?.status === 'pronta' ? 'Conferir extrato' : 'Importar Extrato'}</Btn>
             <Btn icon={Plus} onClick={()=>setModal({})}>Nova conta</Btn>
           </div>
         }/>
@@ -331,7 +339,7 @@ export function ContasPage() {
           actionError={actionErrorCartao}
           save={saveCartao} 
           remove={removeCartao} 
-          onImportarFatura={(cartaoId) => { setImportCartao(cartaoId); setImportModalStep(1); setImportModalOpen(true); }}
+          onImportarFatura={(cartaoId) => abrirImportacao(cartaoId)}
           onPagarFatura={async (cartaoId) => {
             if (!confirm('Deseja marcar todas as contas pendentes deste cartão como pagas?')) return;
             const pendentes = contas.filter(c => c.cartao_id === cartaoId && c.status !== 'paga');
@@ -361,30 +369,12 @@ export function ContasPage() {
         </Modal>
       )}
       {importModalOpen && (
-        <Modal title="Importar Extrato Bancário" onClose={() => { if (importModalStep === 2 && !confirm('Fechar sem salvar? As transações analisadas serão descartadas.')) return; setImportModalOpen(false); }} width={importModalStep === 1 ? 780 : importModalStep === 2 ? 1160 : 520}>
+        <Modal title="Importar Extrato Bancário" onClose={() => setImportModalOpen(false)} width={780}>
           <ImportExtratoForm
             cartaoInicial={importCartao}
-            onStepChange={setImportModalStep}
             familia={familia}
-            contasExistentes={contas}
             cartoes={cartoes}
-            onImport={async (contasParaImportar) => {
-              for (const c of contasParaImportar) {
-                await contasApi.create({
-                  descricao: c.descricao,
-                  categoria: c.categoria,
-                  valor: c.valor,
-                  vencimento: c.vencimento,
-                  responsavel: c.responsavel || null,
-                  cartao_id: c.cartao_id || null,
-                  visibilidade: c.visibilidade || 'Geral',
-                  forma: c.forma || 'Boleto',
-                  status: 'pendente'
-                });
-              }
-              reload();
-              setImportModalOpen(false);
-            }}
+            onIniciar={(opcoes) => { importacao.iniciar({ ...opcoes, contasExistentes: contas, cartoes }); setImportModalOpen(false); }}
             onClose={() => setImportModalOpen(false)}
           />
         </Modal>
@@ -585,543 +575,87 @@ const DynamicSelect = ({ value, onChange, options, style }) => {
   );
 };
 
-function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange, cartaoInicial = '' }) {
+// Escolher os arquivos e começar a leitura. A leitura e a conferência rodam em segundo plano
+// (ImportacaoContext + RevisaoExtrato), então esta janela fecha logo depois de começar.
+function ImportExtratoForm({ familia, cartoes, onIniciar, onClose, cartaoInicial = '' }) {
   const [files, setFiles] = useState([]);
-  const [progresso, setProgresso] = useState(null); // { texto } enquanto lê ou salva
-  const [limiteLinhas, setLimiteLinhas] = useState(200);
   const [defaultResponsavel, setDefaultResponsavel] = useState('');
   const [defaultCartao, setDefaultCartao] = useState(cartaoInicial || '');
   const [defaultVisibilidade, setDefaultVisibilidade] = useState('Geral');
-  const [preview, setPreview] = useState([]);
-  const [step, setStep] = useState(1);
-  const [saving, setSaving] = useState(false);
-  const [loadingFile, setLoadingFile] = useState(false);
   const [errorFile, setErrorFile] = useState('');
 
-  React.useEffect(() => {
-    if (onStepChange) onStepChange(step);
-  }, [step, onStepChange]);
-
-  const loadPdfjs = () => {
-    return new Promise((resolve) => {
-      if (window.pdfjsLib) return resolve(window.pdfjsLib);
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js';
-      script.onload = () => {
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
-        resolve(window.pdfjsLib);
-      };
-      document.head.appendChild(script);
-    });
-  };
-
-  const extractTextFromPdf = async (file) => {
-    const pdfjs = await loadPdfjs();
-    const arrayBuffer = await file.arrayBuffer();
-    const pdf = await pdfjs.getDocument({ data: arrayBuffer }).promise;
-    let text = '';
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      const strings = content.items.map(item => item.str);
-      text += strings.join(' ') + '\n';
-    }
-    return text;
-  };
-
-  const parseCsvText = (csvText) => {
-    const lines = csvText.split('\n');
-    const results = [];
-    
-    const parseCsvLine = (lineStr, delim) => {
-      const lineParts = [];
-      let current = '';
-      let inQuotes = false;
-      for (let i = 0; i < lineStr.length; i++) {
-        const char = lineStr[i];
-        if (char === '"') {
-          inQuotes = !inQuotes;
-        } else if (char === delim && !inQuotes) {
-          lineParts.push(current.trim());
-          current = '';
-        } else {
-          current += char;
-        }
-      }
-      lineParts.push(current.trim());
-      return lineParts;
-    };
-
-    let isFirstLine = true;
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      
-      if (isFirstLine) {
-        isFirstLine = false;
-        const lower = trimmed.toLowerCase();
-        if (lower.includes('date') || lower.includes('title') || lower.includes('amount') || lower.includes('descricao') || lower.includes('valor') || lower.includes('data')) {
-          continue;
-        }
-      }
-      
-      let delimiter = ';';
-      if (trimmed.includes(',')) {
-        if (!trimmed.includes(';')) {
-          delimiter = ',';
-        }
-      } else if (trimmed.includes('\t')) {
-        delimiter = '\t';
-      }
-      
-      const parts = parseCsvLine(trimmed, delimiter);
-      if (parts.length < 2) continue;
-      
-      let dateStr = todayStr();
-      let value = 0;
-      let desc = '';
-      
-      const dateRegex = /^(\d{2}\/\d{2}\/\d{4})|(\d{4}-\d{2}-\d{2})$/;
-      const isNumericColumn = (str) => {
-        const clean = str.replace('R$', '').replace(/\s/g, '').replace(/[^\d\.,\-+]/g, '');
-        return clean.length > 0 && /^-?[\d\.,]+$/.test(clean) && /\d/.test(clean);
-      };
-      
-      for (const part of parts) {
-        if (dateRegex.test(part)) {
-          if (part.includes('/')) {
-            const dp = part.split('/');
-            dateStr = `${dp[2]}-${dp[1]}-${dp[0]}`;
-          } else {
-            dateStr = part;
-          }
-        } else if (isNumericColumn(part)) {
-          value = normalizarValor(part);
-        } else {
-          if (part && part.length > desc.length) {
-            desc = part;
-          }
-        }
-      }
-      
-      if (!desc) {
-        desc = parts.find(p => !dateRegex.test(p) && isNaN(parseFloat(p))) || 'Transação';
-      }
-      
-      const descLower = desc.toLowerCase();
-      if (descLower.includes('pagamento recebido') || descLower.includes('pagamento de fatura') || descLower.includes('fatura paga')) {
-        continue;
-      }
-
-      // Check duplicidade
-      const isDuplicated = contasExistentes?.some(c => 
-        c.descricao.toLowerCase() === descLower &&
-        Number(c.valor) === value &&
-        c.vencimento === dateStr
-      );
-      
-      results.push({
-        descricao: desc,
-        valor: value,
-        vencimento: dateStr,
-        categoria: 'Cartões',
-        forma: 'Cartão',
-        justificativa: isDuplicated ? '⚠️ Já existe no sistema!' : 'Fatura de cartão de crédito (CSV).',
-        selected: !isDuplicated
-      });
-    }
-    
-    return results;
-  };
-
-  const handleFileChange = async (e) => {
+  const handleFileChange = (e) => {
     const escolhidos = Array.from(e.target.files || []);
     if (!escolhidos.length) return;
     setFiles(escolhidos);
     setErrorFile('');
   };
 
-  const handleImportarTudo = async () => {
-    setSaving(true);
-    setErrorFile('');
-    try {
-      // Já salvas numa tentativa anterior ficam de fora: clicar de novo só continua de onde parou.
-      const pendentes = preview.transacoes.filter(t => t.selected !== false && !t.salva);
-      const jaSalvas = preview.transacoes.filter(t => t.salva).length;
-      if (pendentes.length === 0 && jaSalvas === 0) {
-        throw new Error('Nenhuma transação selecionada para importação.');
-      }
-
-      const r = await salvarTransacoesImportadas(pendentes, {
-        onProgresso: (feitas, total) => setProgresso({ texto: `Salvando ${feitas} de ${total}...` }),
-      });
-      // Marca como salvas só as linhas enviadas (a cópia repetida de outro arquivo tem o mesmo hash, mas não foi enviada).
-      const salvas = new Set(r.hashesSalvos);
-      const enviadas = new Set(pendentes);
-      const transacoes = preview.transacoes.map(t => (enviadas.has(t) && salvas.has(t.hash_dedup) ? { ...t, salva: true, selected: false } : t));
-      const totalSalvas = transacoes.filter(t => t.salva).length;
-
-      if (r.erro) {
-        setPreview(p => ({ ...p, transacoes, novasAntes: (p.novasAntes || 0) + r.inseridas }));
-        throw new Error(`Foram salvas ${totalSalvas} de ${totalSalvas + pendentes.length - r.hashesSalvos.length}. O restante não foi perdido: clique em "Confirmar e Salvar" de novo para continuar (o que já foi salvo não é gravado duas vezes). Detalhe: ${r.erro}`);
-      }
-
-      // Fecha o registro de cada arquivo importado
-      const porImportacao = {};
-      transacoes.filter(t => t.salva && t.importacao_id).forEach(t => { porImportacao[t.importacao_id] = (porImportacao[t.importacao_id] || 0) + 1; });
-      for (const [id, total] of Object.entries(porImportacao)) {
-        await supabase.from('importacoes').update({ status: 'concluido', total_lancamentos: total }).eq('id', id);
-      }
-
-      // "novas" = gravadas de fato; o que o banco já tinha (mesmo lançamento) aparece à parte.
-      const novasAgora = r.inseridas + (preview.novasAntes || 0);
-      setPreview(p => ({ ...p, transacoes, importadas: novasAgora, jaExistiam: totalSalvas - novasAgora }));
-      setStep(3);
-    } catch (e) {
-      setErrorFile(e.message);
-    } finally {
-      setSaving(false);
-      setProgresso(null);
-    }
-  };
-
-  const handleAnalisar = async () => {
-    if (!files.length) {
-      setErrorFile('Por favor, selecione um arquivo primeiro.');
-      return;
-    }
-    setLoadingFile(true);
-    setErrorFile('');
-    try {
-      const json = await processarVariosExtratos(files, familia[0]?.household_id, defaultResponsavel, defaultVisibilidade, defaultCartao, contasExistentes || [], {
-        onProgresso: ({ atual, total, nome }) => setProgresso({ texto: total > 1 ? `Lendo ${atual} de ${total}: ${nome}` : `Lendo ${nome}...` }),
-      });
-      const comErro = json.arquivos.filter(a => !a.ok);
-      if (json.transacoes.length === 0) {
-        setErrorFile(comErro.length
-          ? comErro.map(a => (files.length > 1 ? `${a.nome}: ${a.erro}` : a.erro)).join('\n')
-          : 'Nenhum lançamento encontrado neste arquivo. Confira se o período exportado tem movimentações.');
-        return;
-      }
-      if (json.avisos.length) json.avisos.forEach(msg => alert(msg)); // uma vez só, mesmo com vários arquivos
-
-      const primeiro = json.arquivos.find(a => a.ok);
-      setLimiteLinhas(200);
-      setPreview({
-        // O que já está cadastrado (ou veio repetido em outro arquivo) vem desmarcado, com o aviso.
-        transacoes: json.transacoes.map(t => ({ ...t, selected: !t.duplicada, justificativa: t.duplicada ? '⚠️ Já existe no sistema ou em outro arquivo' : undefined })),
-        duplicados: json.duplicados,
-        arquivos: json.arquivos,
-        formato: json.arquivos.length === 1 ? primeiro.formato : null,
-      });
-      setStep(2);
-    } catch (err) {
-      setErrorFile(err.message || 'Erro ao processar arquivo.');
-    } finally {
-      setLoadingFile(false);
-      setProgresso(null);
-    }
-  };
-
-  const handleConfirm = async () => {
-    // Agora o "Confirmar" apenas recarrega e fecha, a inserção já foi feita
-    onImport([]); // Pass empty to trigger reload
-    onClose();
+  const handleAnalisar = () => {
+    if (!files.length) { setErrorFile('Por favor, selecione um arquivo primeiro.'); return; }
+    onIniciar({ files, householdId: familia[0]?.household_id, responsavel: defaultResponsavel, visibilidade: defaultVisibilidade, cartao: defaultCartao });
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {step === 1 ? (
-        <>
-          <div style={{ fontSize: 13.5, color: 'var(--sm-text-soft)', marginBottom: 4 }}>
-            Envie o extrato ou a fatura exportados pelo banco em <strong>CSV</strong> ou <strong>OFX</strong> (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Santander, Caixa, C6, Mercado Pago, XP e outros), ou em <strong>PDF</strong> (extrato ou fatura de qualquer banco; quando o PDF mostra saldos, a leitura é conferida com eles). O sistema reconhece o formato, separa entradas e saídas e sugere a categoria de cada lançamento.
-          </div>
-          {errorFile && <ErrorBanner message={errorFile} />}
-          
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-            <div style={{ flex: '1 1 200px' }}>
-              <Field label="Responsável Padrão (Opcional)">
-                <Select value={defaultResponsavel} onChange={e => setDefaultResponsavel(e.target.value)}>
-                  <option value="">Não definido</option>
-                  {familia.filter(m => m.status !== 'pendente').map(m => (
-                    <option key={m.id} value={m.nome}>{m.nome}</option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-            <div style={{ flex: '1 1 200px' }}>
-              <Field label="Visibilidade Padrão">
-                <Select value={defaultVisibilidade} onChange={e => setDefaultVisibilidade(e.target.value)}>
-                  <option value="Geral">Geral (Todos veem)</option>
-                  <option value="Individual">Individual</option>
-                </Select>
-              </Field>
-            </div>
-            {cartoes && cartoes.length > 0 && (
-              <div style={{ flex: '1 1 200px' }}>
-                <Field label="Vincular Cartão (só para fatura de cartão)">
-                  <Select value={defaultCartao} onChange={e => setDefaultCartao(e.target.value)}>
-                    <option value="">Nenhum cartão</option>
-                    {cartoes.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
-                  </Select>
-                </Field>
-              </div>
-            )}
-          </div>
-          
-          <Field label="Selecionar Arquivo de Extrato (PDF ou CSV)">
-            <div style={{
-              border: '2px dashed var(--sm-border)',
-              borderRadius: 'var(--radius-md)',
-              padding: '24px 16px',
-              textAlign: 'center',
-              background: 'var(--sm-bg)',
-              cursor: 'pointer',
-              position: 'relative'
-            }}>
-              <input
-                type="file"
-                accept=".csv,.ofx,.txt,.pdf"
-                multiple
-                onChange={handleFileChange}
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  opacity: 0,
-                  cursor: 'pointer',
-                  width: '100%',
-                  height: '100%'
-                }}
-              />
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                <Download size={28} style={{ color: 'var(--sm-text-soft)' }} />
-                <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--sm-text)' }}>
-                  {files.length === 0 ? 'Clique para buscar ou arraste os arquivos aqui' : files.length === 1 ? files[0].name : `${files.length} arquivos selecionados`}
-                </span>
-                <span style={{ fontSize: 11.5, color: 'var(--sm-text-faint)' }}>
-                  Um ou vários arquivos .csv, .ofx ou .pdf do banco (ex.: todos os meses de uma vez)
-                </span>
-              </div>
-            </div>
+      <div style={{ fontSize: 13.5, color: 'var(--sm-text-soft)', marginBottom: 4 }}>
+        Envie o extrato ou a fatura exportados pelo banco em <strong>CSV</strong> ou <strong>OFX</strong> (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Santander, Caixa, C6, Mercado Pago, XP e outros), ou em <strong>PDF</strong> (extrato ou fatura de qualquer banco; quando o PDF mostra saldos, a leitura é conferida com eles). A leitura continua em segundo plano: você pode seguir usando o app e avisamos quando estiver pronta para conferir.
+      </div>
+      {errorFile && <ErrorBanner message={errorFile} />}
+
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div style={{ flex: '1 1 200px' }}>
+          <Field label="Responsável Padrão (Opcional)">
+            <Select value={defaultResponsavel} onChange={e => setDefaultResponsavel(e.target.value)}>
+              <option value="">Não definido</option>
+              {familia.filter(m => m.status !== 'pendente').map(m => (
+                <option key={m.id} value={m.nome}>{m.nome}</option>
+              ))}
+            </Select>
           </Field>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
-            {progresso && <span data-testid="progresso-importacao" style={{ fontSize: 13, color: 'var(--sm-text-soft)', alignSelf: 'center', marginRight: 'auto' }}>{progresso.texto}</span>}
-            <Btn variant="secondary" onClick={onClose} disabled={loadingFile}>Cancelar</Btn>
-            <Btn onClick={handleAnalisar} disabled={!files.length || loadingFile}>
-              {loadingFile ? 'Analisando...' : files.length > 1 ? `Analisar ${files.length} Arquivos` : 'Analisar Arquivo'}
-            </Btn>
-          </div>
-        </>
-      ) : step === 2 ? (
-        <>
-          <div style={{ marginBottom: 16 }}>
-            <h3 style={{ fontSize: 18, color: 'var(--sm-text)' }}>Revisar Transações Identificadas</h3>
-            <p style={{ color: 'var(--sm-text-soft)', fontSize: 14 }}>
-              A Inteligência Artificial classificou as transações. Você pode ajustar as categorias ou remover as duplicadas que não deseja importar.
-            </p>
-            {preview.formato && (
-              <p data-testid="formato-extrato" style={{ color: 'var(--sm-text-soft)', fontSize: 13, marginTop: 6 }}>
-                Formato reconhecido: <strong>{preview.formato.banco || `${preview.formato.tipo.toUpperCase()} genérico`}</strong>
-                {' · '}{preview.formato.ehCartao ? 'fatura de cartão' : 'extrato de conta'}
-                {' · '}{preview.transacoes.length} lançamentos
-                {preview.duplicados > 0 && <> · <strong>{preview.duplicados}</strong> já existiam e ficaram desmarcados</>}
-              </p>
-            )}
-            {preview.arquivos?.length > 1 && (
-              <div data-testid="arquivos-extrato" style={{ marginTop: 8, fontSize: 13, color: 'var(--sm-text-soft)', maxHeight: 150, overflowY: 'auto', border: '1px solid var(--sm-border)', borderRadius: 8, padding: '8px 12px' }}>
-                <div style={{ marginBottom: 4 }}>
-                  <strong>{preview.arquivos.filter(a => a.ok).length}</strong> de {preview.arquivos.length} arquivos lidos
-                  {' · '}{preview.transacoes.length} lançamentos
-                  {preview.duplicados > 0 && <> · <strong>{preview.duplicados}</strong> repetidos ficaram desmarcados</>}
-                </div>
-                {preview.arquivos.map(a => (
-                  <div key={a.nome} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '2px 0', color: a.ok ? 'inherit' : 'var(--sm-red)' }}>
-                    <span>{a.ok ? '✓' : '✗'} {a.nome}</span>
-                    <span style={{ whiteSpace: 'nowrap' }}>
-                      {a.ok
-                        ? <>{a.formato?.banco || a.formato?.tipo?.toUpperCase()} · {a.total} lanç.{a.formato?.conferencia?.ok === true ? ' · conferido' : a.formato?.conferencia?.ok === false ? ' · ⚠️ não bate com o resumo' : ''}</>
-                        : a.erro}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {preview.formato?.conferencia?.porSaldos && (
-              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: preview.formato.conferencia.ok ? 'var(--sm-green, #16a34a)' : 'var(--sm-red)' }}>
-                {preview.formato.conferencia.ok
-                  ? <>✓ Conferido com os saldos do próprio extrato: de {fmtMoney(preview.formato.conferencia.saldoInicial)} a {fmtMoney(preview.formato.conferencia.saldoFinal)}, a soma dos lançamentos lidos fecha.</>
-                  : <>⚠️ A soma lida não fecha com os saldos do extrato (de {fmtMoney(preview.formato.conferencia.saldoInicial)} a {fmtMoney(preview.formato.conferencia.saldoFinal)}). Confira antes de salvar.</>}
-              </p>
-            )}
-            {preview.formato?.leituraAutomatica && !preview.formato?.conferencia && (
-              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: 'var(--sm-amber)' }}>
-                {preview.formato.lidoPorIA
-                  ? '⚠️ Este PDF foi lido pela IA (sem CPF e dados de conta). Confira datas e valores antes de salvar.'
-                  : '⚠️ Leitura automática de um PDF sem saldos para conferir. Revise datas e valores antes de salvar.'}
-              </p>
-            )}
-            {preview.formato?.conferencia?.ok !== undefined && !preview.formato?.conferencia?.porSaldos && (
-              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: preview.formato.conferencia.ok ? 'var(--sm-green, #16a34a)' : 'var(--sm-red)' }}>
-                {preview.formato.conferencia.ok
-                  ? <>✓ Conferido com o resumo do extrato: entradas {fmtMoney(preview.formato.conferencia.somaEntradas)} e saídas {fmtMoney(preview.formato.conferencia.somaSaidas)} batem com o PDF.</>
-                  : <>⚠️ A soma lida (entradas {fmtMoney(preview.formato.conferencia.somaEntradas)}, saídas {fmtMoney(preview.formato.conferencia.somaSaidas)}) não bate com o resumo do PDF (entradas {fmtMoney(Math.abs(preview.formato.conferencia.entradas))}, saídas {fmtMoney(Math.abs(preview.formato.conferencia.saidas))}). Confira antes de salvar.</>}
-              </p>
-            )}
-          </div>
-          
-          <div style={{ maxHeight: 600, overflowY: 'auto', border: '1px solid var(--sm-border)', borderRadius: 8 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ background: 'var(--sm-surface)', borderBottom: '1px solid var(--sm-border)' }}>
-                  <th style={{ padding: '14px 16px', textAlign: 'center', width: 40 }}>
-                    <input 
-                      type="checkbox" 
-                      style={{ cursor: 'pointer', width: 16, height: 16 }}
-                      checked={preview.transacoes?.length > 0 && preview.transacoes.every(t => t.selected !== false)} 
-                      onChange={e => { 
-                        const checked = e.target.checked; 
-                        setPreview({ ...preview, transacoes: preview.transacoes.map(t => ({ ...t, selected: checked })) }); 
-                      }} 
-                    />
-                  </th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, width: 90, whiteSpace: 'nowrap' }}>Data</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>Descrição</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>Tipo</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>Natureza</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>Categoria (IA)</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>Cartão</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'right', color: 'var(--sm-text-soft)', fontSize: 13, fontWeight: 600, width: 110, whiteSpace: 'nowrap' }}>Valor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.transacoes?.slice(0, limiteLinhas).map((t, idx) => (
-                  <tr key={idx} style={{ borderBottom: '1px solid var(--sm-border)', opacity: t.selected === false ? 0.5 : 1 }} className="table-row-hover">
-                    <td style={{ padding: '14px 16px', textAlign: 'center' }}>
-                      <input 
-                        type="checkbox" 
-                        style={{ cursor: 'pointer', width: 16, height: 16 }}
- 
-                        checked={t.selected !== false && !t.salva} 
-                        disabled={!!t.salva}
-                        aria-label={`Importar ${t.descricao}`}
-                        onChange={e => { 
-                          const novas = [...preview.transacoes]; 
-                          novas[idx].selected = e.target.checked; 
-                          setPreview({ ...preview, transacoes: novas }); 
-                        }} 
-                      />
-                    </td>
-                    <td style={{ padding: '14px 16px', fontSize: 14, color: 'var(--sm-text)', whiteSpace: 'nowrap' }}>{fmtDate(t.vencimento)}</td>
-                    <td style={{ padding: '14px 16px', fontSize: 14, color: 'var(--sm-text)' }}>
-                      {t.descricao}
-                      {(t.salva || t.justificativa) && (
-                        <div style={{ fontSize: 12, color: t.salva ? 'var(--sm-green, #16a34a)' : 'var(--sm-text-soft)', marginTop: 2 }}>
-                          {t.salva ? '✓ Salva' : t.justificativa}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: '14px 16px' }}>
-                      <DynamicSelect
-                        value={t.tipo_transacao || 'despesa'}
-                        onChange={e => {
-                          const novas = [...preview.transacoes];
-                          novas[idx].tipo_transacao = e.target.value;
-                          if (e.target.value !== 'despesa') novas[idx].natureza_custo = null;
-                          setPreview({ ...preview, transacoes: novas });
-                        }}
-                        style={{ padding: '6px 28px 6px 12px', borderRadius: 8, border: '1px solid var(--sm-border)', background: 'var(--sm-bg)', color: 'var(--sm-text)', fontSize: 13, transition: 'all 0.2s', outline: 'none', cursor: 'pointer', appearance: 'none', backgroundImage: `url('data:image/svg+xml;utf8,<svg fill="%23888" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/></svg>')`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 2px center' }}
-                        options={[
-                          { value: 'despesa', label: 'Despesa' },
-                          { value: 'receita', label: 'Receita' },
-                          { value: 'transferencia', label: 'Transferência' }
-                        ]}
-                      />
-                    </td>
-                    <td style={{ padding: '14px 16px' }}>
-                      {t.tipo_transacao === 'despesa' ? (
-                        <DynamicSelect
-                          value={t.natureza_custo || 'variavel'}
-                          onChange={e => {
-                            const novas = [...preview.transacoes];
-                            novas[idx].natureza_custo = e.target.value;
-                            setPreview({ ...preview, transacoes: novas });
-                          }}
-                          style={{ padding: '6px 28px 6px 12px', borderRadius: 8, border: '1px solid var(--sm-border)', background: 'var(--sm-bg)', color: 'var(--sm-text)', fontSize: 13, transition: 'all 0.2s', outline: 'none', cursor: 'pointer', appearance: 'none', backgroundImage: `url('data:image/svg+xml;utf8,<svg fill="%23888" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/></svg>')`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 2px center' }}
-                          options={[
-                            { value: 'fixo', label: 'Fixo' },
-                            { value: 'variavel', label: 'Variável' }
-                          ]}
-                        />
-                      ) : <span style={{color:'var(--sm-text-faint)', padding: '0 12px'}}>-</span>}
-                    </td>
-                    <td style={{ padding: '14px 16px' }}>
-                      <DynamicSelect
-                        value={t.categoria}
-                        onChange={e => {
-                          const novas = [...preview.transacoes];
-                          novas[idx].categoria = e.target.value;
-                          setPreview({ ...preview, transacoes: novas });
-                        }}
-                        style={{ padding: '6px 28px 6px 12px', borderRadius: 8, border: '1px solid var(--sm-border)', background: 'var(--sm-bg)', color: 'var(--sm-text)', fontSize: 13, transition: 'all 0.2s', outline: 'none', cursor: 'pointer', appearance: 'none', backgroundImage: `url('data:image/svg+xml;utf8,<svg fill="%23888" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/></svg>')`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 2px center' }}
-                        options={[...new Set([...CONTA_CATEGORIAS, ...RECEITA_CATEGORIAS])].map(c => ({ value: c, label: c }))}
-                      />
-                    </td>
-                    <td style={{ padding: '14px 16px' }}>
-                      {cartoes && cartoes.length > 0 ? (
-                        <DynamicSelect
-                          value={t.cartao_id || ''}
-                          onChange={e => {
-                            const novas = [...preview.transacoes];
-                            novas[idx].cartao_id = e.target.value || null;
-                            setPreview({ ...preview, transacoes: novas });
-                          }}
-                          style={{ padding: '6px 28px 6px 12px', borderRadius: 8, border: '1px solid var(--sm-border)', background: 'var(--sm-bg)', color: 'var(--sm-text)', fontSize: 13, transition: 'all 0.2s', outline: 'none', cursor: 'pointer', appearance: 'none', backgroundImage: `url('data:image/svg+xml;utf8,<svg fill="%23888" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/></svg>')`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 2px center' }}
-                          options={[
-                            { value: '', label: 'Nenhum' },
-                            ...cartoes.map(c => ({ value: c.id, label: c.nome }))
-                          ]}
-                        />
-                      ) : <span style={{color:'var(--sm-text-faint)', padding: '0 12px'}}>Nenhum</span>}
-                    </td>
-                    <td style={{ padding: '14px 16px', textAlign: 'right', fontSize: 14, color: 'var(--sm-text)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      <span style={{ color: t.tipo_transacao === 'receita' ? 'var(--sm-green)' : 'var(--sm-text)' }}>
-                        {t.tipo_transacao === 'receita' ? '+' : ''}{fmtMoney(t.valor)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {preview.transacoes?.length > limiteLinhas && (
-              <div style={{ textAlign: 'center', padding: 12 }}>
-                <Btn variant="secondary" onClick={() => setLimiteLinhas(n => n + 500)}>
-                  Mostrar mais ({preview.transacoes.length - limiteLinhas} restantes)
-                </Btn>
-              </div>
-            )}
-          </div>
-
-          {errorFile && <div style={{ marginTop: 12 }}><ErrorBanner message={errorFile} /></div>}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 16 }}>
-            <Btn variant="secondary" onClick={() => setStep(1)} disabled={saving}>Voltar</Btn>
-            {progresso && <span style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>{progresso.texto}</span>}
-            <Btn onClick={handleImportarTudo} disabled={saving}>
-              {saving ? 'Salvando...' : `Confirmar e Salvar Transações (${preview.transacoes?.filter(t => t.selected !== false && !t.salva).length || 0})`}
-            </Btn>
-          </div>
-        </>
-      ) : step === 3 ? (
-        <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-          <h3 style={{ fontSize: 20, marginBottom: 8, color: 'var(--sm-text)' }}>Importação Concluída!</h3>
-          <p style={{ color: 'var(--sm-text-soft)', marginBottom: 24, fontSize: 14 }}>
-            Sincronizamos seu extrato com sucesso.<br/>
-            <strong>{preview.importadas ?? 0}</strong> novas transações foram adicionadas.
-            {preview.jaExistiam > 0 && <><br/>{preview.jaExistiam} já estavam cadastradas e não foram repetidas.</>}
-          </p>
-          <Btn onClick={handleConfirm}>Voltar para Contas</Btn>
         </div>
-      ) : null}
+        <div style={{ flex: '1 1 200px' }}>
+          <Field label="Visibilidade Padrão">
+            <Select value={defaultVisibilidade} onChange={e => setDefaultVisibilidade(e.target.value)}>
+              <option value="Geral">Geral (Todos veem)</option>
+              <option value="Individual">Individual</option>
+            </Select>
+          </Field>
+        </div>
+        {cartoes && cartoes.length > 0 && (
+          <div style={{ flex: '1 1 200px' }}>
+            <Field label="Vincular Cartão (só para fatura de cartão)">
+              <Select value={defaultCartao} onChange={e => setDefaultCartao(e.target.value)}>
+                <option value="">Nenhum cartão</option>
+                {cartoes.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+              </Select>
+            </Field>
+          </div>
+        )}
+      </div>
+
+      <Field label="Selecionar Arquivo de Extrato (PDF ou CSV)">
+        <div style={{ border: '2px dashed var(--sm-border)', borderRadius: 'var(--radius-md)', padding: '24px 16px', textAlign: 'center', background: 'var(--sm-bg)', cursor: 'pointer', position: 'relative' }}>
+          <input type="file" accept=".csv,.ofx,.txt,.pdf" multiple onChange={handleFileChange}
+            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', width: '100%', height: '100%' }} />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+            <Download size={28} style={{ color: 'var(--sm-text-soft)' }} />
+            <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--sm-text)' }}>
+              {files.length === 0 ? 'Clique para buscar ou arraste os arquivos aqui' : files.length === 1 ? files[0].name : `${files.length} arquivos selecionados`}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--sm-text-faint)' }}>
+              Um ou vários arquivos .csv, .ofx ou .pdf do banco (ex.: todos os meses de uma vez)
+            </span>
+          </div>
+        </div>
+      </Field>
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+        <Btn variant="secondary" onClick={onClose}>Cancelar</Btn>
+        <Btn onClick={handleAnalisar} disabled={!files.length}>
+          {files.length > 1 ? `Analisar ${files.length} Arquivos` : 'Analisar Arquivo'}
+        </Btn>
+      </div>
     </div>
   );
 }

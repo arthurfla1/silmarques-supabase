@@ -98,3 +98,9 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
   selo de situação sem cortar; descrição mostrando pelo menos 24 letras; fontes ≥ 14/12 px; botões ≥ 32 px;
   contraste WCAG (4,5:1 na descrição); no computador, linhas da mesma altura e colunas alinhadas; no celular, situação/valor/ações embaixo do texto.
 - As fotos ficam em `frontend/visual/capturas/` (fora do git) para conferir a olho.
+
+### Importação em segundo plano e conferência (RevisaoExtrato.test.jsx, visual/revisao.visual.js)
+- A leitura roda no `ImportacaoContext` (fora da janela): "Continuar usando o app" fecha a janela e deixa o progresso no canto; ao terminar, pop-up "Extrato pronto" (e notificação do navegador se a aba estiver escondida e houver permissão). Erro de leitura também avisa.
+- "Depois" deixa um botão discreto para voltar; fechar a conferência não perde nada; "Descartar" pede confirmação.
+- Conferência: resumo (para salvar, entradas, saídas, cofrinho), conferências do extrato e avisos (sem alert), filtros com contagem, busca, natureza/categoria por linha, "marcar todos" só do filtro, rodapé fixo; salvar grava só os marcados, mostra a conclusão com totais e faz as telas recarregarem.
+- Visual: computador/tablet/celular × claro/escuro, sem sobreposição, valores e números inteiros, seletores largos o bastante, colunas alinhadas, aviso inteiro na tela.
