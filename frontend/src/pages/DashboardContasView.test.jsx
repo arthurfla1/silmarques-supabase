@@ -3,7 +3,7 @@ import { render, screen, within, fireEvent } from '@testing-library/react';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DashboardContasView, datasDoPeriodo } from './DashboardContasView';
-import { valorNaFatura, faturaDoCartao } from '../lib/constants';
+import { valorNaFatura, faturaDoCartao, resumoCofrinho } from '../lib/constants';
 import { resumoCartao } from '../components/CartaoVisual';
 
 const conta = (o) => ({ id: Math.random().toString(36).slice(2), valor: 100, status: 'paga', tipo_transacao: 'despesa', categoria: 'X', visibilidade: 'Individual', ...o });
@@ -109,5 +109,57 @@ describe('tema (modo claro e escuro)', () => {
       for (const m of readFileSync(a, 'utf8').matchAll(/var\((--sm-[a-z-]+)/g)) if (!definidas.has(m[1])) faltando.push(`${a.split('/src/')[1]}: ${m[1]}`);
     }
     expect(faltando).toEqual([]);
+  });
+});
+
+describe('cofrinhos no dashboard', () => {
+  const G = '🐷 Guardado no Cofrinho', R = '🐷 Resgate do Cofrinho';
+  const lanc = [
+    conta({ vencimento: '2026-11-01', valor: 500, tipo_transacao: 'transferencia', categoria: G }),
+    conta({ vencimento: '2026-11-03', valor: 300, tipo_transacao: 'transferencia', categoria: G }),
+    conta({ vencimento: '2026-11-10', valor: 120.5, tipo_transacao: 'transferencia', categoria: R }),
+    conta({ vencimento: '2026-11-12', valor: 80, tipo_transacao: 'despesa', categoria: '🛒 Supermercado' }),
+    conta({ vencimento: '2026-11-15', valor: 1000, tipo_transacao: 'receita', categoria: '💰 Salário' }),
+  ];
+  it('resumo: guardado, resgatado e o que ficou', () => {
+    expect(resumoCofrinho(lanc)).toEqual({ guardado: 800, resgatado: 120.5, liquido: 679.5, qtd: 3 });
+  });
+  it('mostra o quadro do cofrinho e não mistura com receitas e despesas', () => {
+    render(<DashboardContasView contas={lanc} allContas={lanc} cartoes={[]} investimentos={[]} allInvestimentos={[]} />);
+    const q = screen.getByTestId('resumo-cofrinho').textContent.replace(/\s+/g, ' ');
+    expect(q).toContain('GuardadoR$ 800,00');
+    expect(q).toContain('ResgatadoR$ 120,50');
+    expect(q).toContain('Ficou guardadoR$ 679,50');
+    expect(texto()).toContain('Despesas TotaisR$ 80,00');
+    expect(texto()).toContain('ReceitasR$ 1.000,00');
+  });
+  it('sem movimentação de cofrinho, o quadro não aparece', () => {
+    render(<DashboardContasView contas={lanc.slice(3)} allContas={lanc.slice(3)} cartoes={[]} investimentos={[]} allInvestimentos={[]} />);
+    expect(screen.queryByTestId('resumo-cofrinho')).toBeNull();
+  });
+});
+
+describe('KPIs do dashboard de contas', () => {
+  const G = '🐷 Guardado no Cofrinho';
+  const lanc = [
+    conta({ vencimento: '2021-03-05', valor: 2000, tipo_transacao: 'receita', categoria: '💰 Salário' }),
+    conta({ vencimento: '2021-03-06', valor: 500, tipo_transacao: 'receita', categoria: '🚀 Renda Extra / Freelance', status: 'pendente' }),
+    conta({ vencimento: '2021-03-07', valor: 600 }),
+    conta({ vencimento: '2021-03-08', valor: 100, status: 'pendente' }),           // a pagar, já vencida
+    conta({ vencimento: '2021-03-09', valor: 400, tipo_transacao: 'transferencia', categoria: G }),
+    conta({ vencimento: '2021-02-05', valor: 1000, tipo_transacao: 'receita', categoria: '💰 Salário' }),
+    conta({ vencimento: '2021-02-07', valor: 1400 }),
+  ];
+  it('receitas com recebido/a receber, variação vs mês anterior, % guardado e vencido', () => {
+    render(<DashboardContasView contas={lanc} allContas={lanc} cartoes={[]} investimentos={[]} allInvestimentos={[]} />);
+    const k = screen.getByTestId('kpis-contas').textContent.replace(/\s+/g, ' ');
+    expect(k).toContain('ReceitasR$ 2.500,00');
+    expect(k).toContain('Recebido R$ 2.000,00 · A receber R$ 500,00');
+    expect(k).toContain('▲ 150% vs período anterior');      // receitas 1000 -> 2500
+    expect(k).toContain('Despesas TotaisR$ 700,00');
+    expect(k).toContain('▼ 50% vs período anterior');       // despesas 1400 -> 700
+    expect(k).toContain('Guardou 20% do que recebeu');      // 400 de 2000 recebidos
+    expect(k).toContain('A pagarR$ 100,00');
+    expect(k).toContain('Vencido: R$ 100,00');
   });
 });

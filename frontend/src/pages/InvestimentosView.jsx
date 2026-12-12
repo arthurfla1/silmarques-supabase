@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, TrendingUp, RefreshCw, Target, DollarSign, Wallet } from 'lucide-react';
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, EmptyState, ProgressBar, ErrorBanner } from '../components/ui';
 import { fmtMoney, fmtDate } from '../lib/constants';
+import { CaixinhasDoExtrato } from '../components/CaixinhasDoExtrato';
+import { caixinhasDosExtratos } from '../lib/caixinhas';
 
 const INVESTIMENTO_TIPOS = ['Ação', 'FII', 'CDB / Renda Fixa', 'Criptomoeda', 'Fundo de Investimento', 'Stocks (Exterior)', 'ETF', 'Outros'];
 const MOEDAS = ['BRL', 'USD', 'EUR', 'BTC', 'ETH'];
@@ -100,9 +102,11 @@ function InvestimentoForm({ item, saving, onSave, onClose }) {
   );
 }
 
-export function InvestimentosView({ investimentos, saving, save, remove, reload }) {
+export function InvestimentosView({ investimentos, contas = [], visibilidade = 'Geral', saving, save, remove, reload }) {
   const [modal, setModal] = useState(null);
-  const [activeTab, setActiveTab] = useState('carteira');
+  // Sem ativos na carteira mas com cofrinho/rendimento nos extratos: abre direto nas caixinhas.
+  const [activeTab, setActiveTab] = useState(() =>
+    investimentos.some(i => !i.is_caixinha) || caixinhasDosExtratos(contas).length === 0 ? 'carteira' : 'caixinhas');
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState('');
   const [quotes, setQuotes] = useState(null);
@@ -234,10 +238,13 @@ export function InvestimentosView({ investimentos, saving, save, remove, reload 
       </div>
       
       {activeTab === 'caixinhas' && (
+        <CaixinhasDoExtrato contas={contas} caixinhas={caixinhas} visibilidade={visibilidade} onSalvar={save} />
+      )}
+
+      {activeTab === 'caixinhas' && (
         caixinhas.length === 0 ? <EmptyState icon={Target} title="Nenhuma caixinha cadastrada" /> : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
             {caixinhas.map(c => {
-              const pct = Math.min(100, (Number(c.valor_atual) / (Number(c.meta_alvo) || 1)) * 100);
               return (
                 <Card key={c.id} style={{ position: 'relative' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
@@ -252,8 +259,11 @@ export function InvestimentosView({ investimentos, saving, save, remove, reload 
                     <span style={{ color: 'var(--sm-text-soft)' }}>{fmtMoney(c.valor_atual)}</span>
                     <span style={{ fontWeight: 600, color: 'var(--sm-text)' }}>{fmtMoney(c.meta_alvo)}</span>
                   </div>
-                  <ProgressBar pct={pct} />
+                  <ProgressBar value={Number(c.valor_atual)} max={Number(c.meta_alvo) || Number(c.valor_atual) || 1} />
                   
+                  {c.banco_extrato && (
+                    <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--sm-blue)' }}>🔗 Ligada ao extrato {c.banco_extrato}</div>
+                  )}
                   {c.data_limite && (
                     <div style={{ marginTop: 12, fontSize: 12, color: 'var(--sm-text-soft)', display: 'flex', justifyContent: 'space-between' }}>
                       <span>Objetivo até:</span>

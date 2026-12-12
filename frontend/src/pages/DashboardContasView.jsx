@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Card, SectionHeader, Select, Metric, ProgressBar, EmptyState } from '../components/ui';
-import { fmtMoney, fmtDate, faturaDoCartao } from '../lib/constants';
+import { fmtMoney, fmtDate, faturaDoCartao, resumoCofrinho, totaisPorNatureza } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, CreditCard, DollarSign, PieChart as PieChartIcon, Activity } from 'lucide-react';
 
@@ -33,6 +33,18 @@ export function datasDoPeriodo(periodo, hoje = new Date()) {
   if (periodo?.startsWith('m:')) { const [a, m] = periodo.slice(2).split('-').map(Number); return mesInteiro(a, m); }
   if (periodo?.startsWith('a:')) return anoInteiro(Number(periodo.slice(2)));
   return mesInteiro(ano, mes); // mes_atual
+}
+
+const kpiTitulo = { fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' };
+const kpiValor = { fontSize: 'clamp(19px, 2.4vw, 24px)', fontWeight: 800, color: 'var(--sm-text)', whiteSpace: 'nowrap' };
+const kpiSub = { fontSize: 12, marginTop: 6, color: 'var(--sm-text-soft)', fontWeight: 500 };
+
+/** "▲ 12% vs período anterior" — verde quando é bom (receita subindo, despesa caindo). */
+function Variacao({ pct, bomSeSobe = false }) {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return null;
+  const bom = pct === 0 ? null : (pct > 0) === bomSeSobe;
+  const cor = bom === null ? 'var(--sm-text-soft)' : bom ? 'var(--sm-green)' : 'var(--sm-red)';
+  return <div style={{ fontSize: 11.5, marginTop: 4, color: cor, fontWeight: 600 }}>{pct > 0 ? '▲' : pct < 0 ? '▼' : '='} {Math.abs(pct)}% vs período anterior</div>;
 }
 
 const dentro = (c, ini, fim) => !!c.vencimento && (!ini || c.vencimento >= ini) && (!fim || c.vencimento <= fim);
@@ -101,6 +113,18 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
     };
   });
 
+  // Cofrinhos / caixinhas: dinheiro guardado e resgatado no período (não é gasto nem renda)
+  const cofrinho = resumoCofrinho(contasCurrent);
+
+  // KPIs pela natureza financeira, com comparação ao período anterior
+  const nat = totaisPorNatureza(contasCurrent);
+  const natAnt = totaisPorNatureza(contasPast);
+  const variacao = (atual, anterior) => (anterior > 0 ? Math.round(((atual - anterior) / anterior) * 100) : null);
+  const varReceitas = p.inicioAnt ? variacao(nat.receitas, natAnt.receitas) : null;
+  const varDespesas = p.inicioAnt ? variacao(nat.despesas, natAnt.despesas) : null;
+  // Quanto do que entrou foi para o cofrinho (guardado − resgatado), em %.
+  const taxaPoupanca = nat.recebido > 0 ? Math.round((cofrinho.liquido / nat.recebido) * 100) : null;
+
   // Investimentos
   const totalInvestido = investimentos.filter(i => !i.is_caixinha).reduce((acc, i) => acc + Number(i.valor_atual), 0);
   const totalCaixinhas = investimentos.filter(i => i.is_caixinha).reduce((acc, i) => acc + Number(i.valor_atual), 0);
@@ -135,53 +159,79 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
       </div>
 
       {/* Cards de Topo */}
-      <div className="grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+      <div className="grid-4" data-testid="kpis-contas" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: 14 }}>
         <Card style={{ padding: 16, borderLeft: '4px solid var(--sm-green)' }}>
-          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
-            Receitas
-          </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--sm-text)' }}>
-            {fmtMoney(totalReceitas)}
-          </div>
+          <div style={kpiTitulo}>Receitas</div>
+          <div style={kpiValor}>{fmtMoney(totalReceitas)}</div>
+          <div style={kpiSub}>Recebido {fmtMoney(nat.recebido)} · A receber {fmtMoney(nat.aReceber)}</div>
+          <Variacao pct={varReceitas} bomSeSobe />
         </Card>
-        
+
         <Card style={{ padding: 16, borderLeft: '4px solid var(--sm-red)' }}>
-          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
-            Despesas Totais
-          </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--sm-text)' }}>
-            {fmtMoney(totalDespesas)}
-          </div>
-          <div style={{ fontSize: 12, display: 'flex', gap: 10, marginTop: 6, color: 'var(--sm-text-soft)', fontWeight: 500 }}>
+          <div style={kpiTitulo}>Despesas Totais</div>
+          <div style={kpiValor}>{fmtMoney(totalDespesas)}</div>
+          <div style={{ ...kpiSub, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <span>Fixo: {fmtMoney(totalFixo)}</span>
             <span>Var: {fmtMoney(totalVariavel)}</span>
           </div>
+          <Variacao pct={varDespesas} />
         </Card>
 
         <Card style={{ padding: 16, borderLeft: saldoLiquido >= 0 ? '4px solid var(--sm-green)' : '4px solid var(--sm-red)' }}>
-          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
-            Saldo Líquido
+          <div style={kpiTitulo}>Saldo Líquido</div>
+          <div style={{ ...kpiValor, color: saldoLiquido >= 0 ? 'var(--sm-text)' : 'var(--sm-red)' }}>{fmtMoney(saldoLiquido)}</div>
+          <div style={kpiSub}>
+            {taxaPoupanca !== null && cofrinho.qtd > 0
+              ? `${taxaPoupanca >= 0 ? 'Guardou' : 'Tirou do cofrinho'} ${Math.abs(taxaPoupanca)}% do que recebeu`
+              : 'Receitas − despesas'}
           </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--sm-text)' }}>
-            {fmtMoney(saldoLiquido)}
+        </Card>
+
+        <Card style={{ padding: 16, borderLeft: nat.vencido > 0 ? '4px solid var(--sm-red)' : '4px solid var(--sm-border)' }}>
+          <div style={kpiTitulo}>A pagar</div>
+          <div style={kpiValor}>{fmtMoney(nat.aPagar)}</div>
+          <div style={{ ...kpiSub, color: nat.vencido > 0 ? 'var(--sm-red)' : 'var(--sm-text-soft)' }}>
+            {nat.vencido > 0 ? `Vencido: ${fmtMoney(nat.vencido)}` : 'Nada vencido'}
           </div>
         </Card>
 
         <Card style={{ padding: 16 }}>
-          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
-            Limites de Cartão
-          </div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--sm-text)' }}>
-            {fmtMoney(limiteTotal)}
-          </div>
-          <div style={{ fontSize: 13, marginTop: 6, color: 'var(--sm-text-soft)' }}>
+          <div style={kpiTitulo}>Limites de Cartão</div>
+          <div style={kpiValor}>{fmtMoney(limiteTotal)}</div>
+          <div style={{ ...kpiSub, fontSize: 13 }}>
             Disponível: <strong>{fmtMoney(limiteDisponivel)}</strong>
           </div>
         </Card>
       </div>
 
+      {cofrinho.qtd > 0 && (
+        <div data-testid="resumo-cofrinho">
+        <Card style={{ padding: 16, borderLeft: '4px solid var(--sm-blue)', display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
+          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, textTransform: 'uppercase', minWidth: 140 }}>
+            🐷 Cofrinhos no período
+            <div style={{ fontWeight: 400, textTransform: 'none', marginTop: 4, color: 'var(--sm-text-faint)' }}>
+              Não entra em receitas nem despesas
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Guardado</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--sm-text)' }}>{fmtMoney(cofrinho.guardado)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Resgatado</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--sm-text)' }}>{fmtMoney(cofrinho.resgatado)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>{cofrinho.liquido >= 0 ? 'Ficou guardado' : 'Saiu do cofrinho'}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: cofrinho.liquido >= 0 ? 'var(--sm-green)' : 'var(--sm-amber)' }}>{fmtMoney(Math.abs(cofrinho.liquido))}</div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--sm-text-faint)' }}>{cofrinho.qtd} movimentações</div>
+        </Card>
+        </div>
+      )}
+
       {/* Gráficos */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: 20 }}>
         
         {/* Gráfico de Pizza: Categorias */}
         <Card style={{ padding: 20 }}>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon } from 'lucide-react';
-import { contasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
+import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon, TrendingUp, TrendingDown } from 'lucide-react';
+import { contasApi, regrasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
 import { supabase } from '../lib/supabase';
 import { processarVariosExtratos, salvarTransacoesImportadas } from '../lib/importer';
 import { useApiList } from '../hooks/useApiList';
@@ -9,10 +9,11 @@ import { useAuth } from '../context/AuthContext';
 import { InvestimentosView } from './InvestimentosView';
 import { DashboardContasView } from './DashboardContasView';
 import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/CartaoVisual';
+import { HistoricoContas } from '../components/HistoricoContas';
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
 import { generateVehicleReport, generateOSReport } from '../lib/pdfGenerator';
-import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
+import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, TRANSFERENCIA_CATEGORIAS, situacaoDe, acaoDeMarcar, totaisPorNatureza, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, LineChart, Line } from 'recharts';
 
 const COLORS = ['#D32F2F','#1565C0','#2E7D32','#B8740A','#6A4C93','#00897B'];
@@ -47,23 +48,29 @@ function useCRUD(api) {
 }
 
 // ── CONTAS ─────────────────────────────────────────────────────────────────
-const statusOf = (c) => {
-  if (c.status === 'paga') return 'paga';
-  const d = daysUntil(c.vencimento);
-  return d < 0 ? 'vencida' : d <= 3 ? 'proxima' : 'pendente';
-};
-const STATUS_INFO = { paga:{l:'Paga',t:'green'}, vencida:{l:'Vencida',t:'red'}, proxima:{l:'Próx. vencimento',t:'amber'}, pendente:{l:'Pendente',t:'neutral'} };
+function TotalNatureza({ icon:Icon, titulo, valor, detalhe, tom='neutral' }) {
+  const cor = { neutral:'var(--sm-text)', green:'var(--sm-green)', red:'var(--sm-red)', amber:'var(--sm-amber)' }[tom];
+  return (
+    <div style={{ background:'var(--sm-bg)', borderRadius:12, padding:'12px 14px' }}>
+      <div style={{ display:'flex', alignItems:'center', gap:6, color:'var(--sm-text-soft)', fontSize:12, fontWeight:600, marginBottom:6 }}><Icon size={14}/> {titulo}</div>
+      <div style={{ fontSize:19, fontWeight:700, color:cor, fontFamily:'Outfit' }}>{fmtMoney(valor)}</div>
+      <div style={{ fontSize:11.5, color:'var(--sm-text-faint)', marginTop:3 }}>{detalhe}</div>
+    </div>
+  );
+}
 
 export function ContasPage() {
   const { data:contas, setData:setContas, loading, error, reload, saving, actionError, save, remove } = useCRUD(contasApi);
   const { familia } = useFamilia();
   const [modal, setModal] = useState(null);
-  const [filtro, setFiltro] = useState('todas');
-  const [busca, setBusca] = useState('');
+  const [regras, setRegras] = useState([]);
+  const [erroLote, setErroLote] = useState('');
+  useEffect(() => { regrasApi.list().then(setRegras).catch(() => setRegras([])); }, []);
   const [periodo, setPeriodo] = useState('mes'); // 'mes', 'trimestre', 'ano', 'custom', 'todos'
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importCartao, setImportCartao] = useState(''); // "Importar fatura deste cartão" já escolhe o cartão
   const [importModalStep, setImportModalStep] = useState(1);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [visao, setVisao] = useState('Geral');
@@ -111,19 +118,36 @@ export function ContasPage() {
     return true;
   });
 
-  const lista = [...contasFiltradasPorPeriodo].filter(c => {
-    if (busca && !c.descricao.toLowerCase().includes(busca.toLowerCase())) return false;
-    if (filtro === 'revisao') return c.categoria_confirmada === false;
-    return filtro === 'todas' || statusOf(c) === filtro;
-  }).sort((a,b) => new Date(a.vencimento)-new Date(b.vencimento));
+  // Edição em lote / rápida do histórico: grava e atualiza a lista sem recarregar a página.
+  const alterarVarios = async (ids, alteracao) => {
+    setErroLote('');
+    try {
+      const alteradas = await contasApi.updateMany(ids, alteracao);
+      const porId = new Map(alteradas.map(c => [c.id, c]));
+      setContas(prev => prev.map(c => porId.get(c.id) || c));
+      return true;
+    } catch (e) {
+      setErroLote(e.message || 'Erro ao salvar as alterações.');
+      return false;
+    }
+  };
+  const salvarRegra = async (regra) => {
+    try {
+      const salva = await regrasApi.salvar(regra);
+      setRegras(prev => [salva, ...prev.filter(r => r.id !== salva.id && r.palavra_chave !== salva.palavra_chave)]);
+    } catch (e) { setErroLote('Alterações salvas, mas a regra não: ' + (e.message || e)); }
+  };
+  const excluirRegra = async (id) => {
+    try { await regrasApi.remove(id); setRegras(prev => prev.filter(r => r.id !== id)); }
+    catch (e) { setErroLote(e.message || 'Erro ao apagar a regra.'); }
+  };
 
-  const total = contasFiltradasPorPeriodo.reduce((s,c)=>s+Number(c.valor),0);
-  const pago = contasFiltradasPorPeriodo.filter(c=>c.status==='paga').reduce((s,c)=>s+Number(c.valor),0);
-  const pendente = contasFiltradasPorPeriodo.filter(c=>c.status!=='paga').reduce((s,c)=>s+Number(c.valor),0);
-  const vencido = contasFiltradasPorPeriodo.filter(c=>c.status!=='paga'&&daysUntil(c.vencimento)<0).reduce((s,c)=>s+Number(c.valor),0);
+  // Cada natureza com seu total: receita (recebido/a receber), despesa (pago/a pagar/vencido).
+  // Cofrinho e transferência entre contas aparecem à parte e não entram no saldo.
+  const tot = totaisPorNatureza(contasFiltradasPorPeriodo);
 
   const porCatObj = {};
-  contasFiltradasPorPeriodo.forEach(c => {
+  contasFiltradasPorPeriodo.filter(c => situacaoDe(c).natureza === 'despesa').forEach(c => {
     porCatObj[c.categoria] = (porCatObj[c.categoria] || 0) + Number(c.valor);
   });
   const porCat = Object.keys(porCatObj).map(cat => ({ categoria: cat, valor: porCatObj[cat] })).filter(c => c.valor > 0).sort((a,b) => b.valor - a.valor);
@@ -138,14 +162,13 @@ export function ContasPage() {
     if (ok) setModal(null);
   };
 
-  const labelTotal = periodo === 'mes' ? 'Total do mês' : periodo === 'trimestre' ? 'Total do trimestre' : periodo === 'ano' ? 'Total do ano' : periodo === 'todos' ? 'Total de todas as contas' : 'Total do período';
 
   return (
     <div className="fadein">
       <SectionHeader title="Contas da casa" subtitle="Vencimentos, pagamentos e gastos por categoria."
         action={
           <div style={{ display:'flex', gap:10 }}>
-            <Btn variant="secondary" icon={Download} onClick={()=>{setImportModalStep(1);setImportModalOpen(true);}}>Importar Extrato</Btn>
+            <Btn variant="secondary" icon={Download} onClick={()=>{setImportCartao('');setImportModalStep(1);setImportModalOpen(true);}}>Importar Extrato</Btn>
             <Btn icon={Plus} onClick={()=>setModal({})}>Nova conta</Btn>
           </div>
         }/>
@@ -255,12 +278,24 @@ export function ContasPage() {
       {activeTab === 'contas' && (
         <>
 
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))', gap:12, marginBottom:16 }}>
-        <Metric icon={DollarSign} label={labelTotal} value={fmtMoney(total)}/>
-        <Metric icon={CheckCircle2} label="Pago" value={fmtMoney(pago)} tone="green"/>
-        <Metric icon={Clock} label="Pendente" value={fmtMoney(pendente)} tone="amber"/>
-        <Metric icon={AlertTriangle} label="Vencido" value={fmtMoney(vencido)} tone="red"/>
+      <div data-testid="totais-contas" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))', gap:12, marginBottom:10 }}>
+        <TotalNatureza icon={TrendingUp} titulo="Receitas" valor={tot.receitas} tom="green"
+          detalhe={`Recebido ${fmtMoney(tot.recebido)} · A receber ${fmtMoney(tot.aReceber)}`}/>
+        <TotalNatureza icon={TrendingDown} titulo="Despesas" valor={tot.despesas}
+          detalhe={`Pago ${fmtMoney(tot.pago)} · A pagar ${fmtMoney(tot.aPagar)}`}/>
+        <TotalNatureza icon={AlertTriangle} titulo="Contas vencidas" valor={tot.vencido} tom={tot.vencido > 0 ? 'red' : 'neutral'}
+          detalhe={tot.vencido > 0 ? 'Despesas não pagas com vencimento passado' : 'Nenhuma conta vencida'}/>
+        <TotalNatureza icon={DollarSign} titulo="Saldo do período" valor={tot.saldo} tom={tot.saldo >= 0 ? 'green' : 'red'}
+          detalhe="Receitas − despesas"/>
       </div>
+      {(tot.guardado > 0 || tot.resgatado > 0 || tot.movimentado > 0) && (
+        <div data-testid="fora-do-saldo" style={{ display:'flex', gap:18, flexWrap:'wrap', fontSize:12.5, color:'var(--sm-text-soft)', marginBottom:16, padding:'8px 12px', border:'1px dashed var(--sm-border)', borderRadius:10 }}>
+          <span style={{ fontWeight:600 }}>Fora do saldo:</span>
+          <span>🐷 Guardado {fmtMoney(tot.guardado)}</span>
+          <span>🐷 Resgatado {fmtMoney(tot.resgatado)}</span>
+          <span>↔ Entre contas / fatura {fmtMoney(tot.movimentado)}</span>
+        </div>
+      )}
       {porCat.length>0 && (
         <Card style={{ marginBottom:16 }}>
           <div style={{ fontWeight:600, fontSize:14, marginBottom:12 }}>Gastos por categoria</div>
@@ -272,49 +307,18 @@ export function ContasPage() {
           ))}
         </Card>
       )}
-      <div style={{ display:'flex', gap:8, marginBottom:14, flexWrap:'wrap', alignItems:'center' }}>
-        <div style={{ position:'relative', flex:'1 1 200px' }}>
-          <Search size={16} style={{ position:'absolute', left:12, top:12, color:'var(--sm-text-faint)' }}/>
-          <Input placeholder="Buscar conta..." value={busca} onChange={e=>setBusca(e.target.value)} style={{ paddingLeft:36 }}/>
-        </div>
-        {['todas','revisao','vencida','proxima','pendente','paga'].map(f=>(
-          <button key={f} onClick={()=>setFiltro(f)} style={{ padding:'8px 14px', borderRadius:999, fontSize:13, fontWeight:600, border:'1px solid var(--sm-border)', background:filtro===f?'var(--sm-red)':'transparent', color:filtro===f?'#fff':'var(--sm-text-soft)', cursor:'pointer' }}>{f==='todas'?'Todas':f==='revisao'?'⚠️ Revisar':STATUS_INFO[f].l}</button>
-        ))}
-      </div>
-      {lista.length===0 ? <EmptyState icon={Receipt} title="Nenhuma conta encontrada"/> : (
-        <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-          {lista.map(c=>{
-            const st=statusOf(c);
-            const isIndividual = c.visibilidade === 'Individual';
-            return (
-              <Card key={c.id} style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-                <button onClick={()=>togglePaga(c)} style={{ background:'transparent', border:'none', color:c.status==='paga'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
-                  {c.status==='paga'?<CheckCircle2 size={24}/>:<Circle size={24}/>}
-                </button>
-                <div style={{ flex:'1 1 180px', minWidth:0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <div style={{ fontWeight:600, fontSize:14.5, textDecoration:c.status==='paga'?'line-through':'none', color:c.status==='paga'?'var(--sm-text-faint)':'var(--sm-text)' }}>{c.descricao}</div>
-                    {isIndividual && <Badge tone="neutral" style={{ fontSize: 10 }}>Individual</Badge>}
-                    {c.categoria_confirmada === false && <Badge tone="amber" style={{ fontSize: 10 }}>⚠️ IA Sugeriu</Badge>}
-                  </div>
-                  <div style={{ fontSize:12.5, color:'var(--sm-text-soft)', marginTop:2 }}>{c.categoria} · {c.forma||'—'} · {c.responsavel||'—'}</div>
-                </div>
-                <Badge tone={STATUS_INFO[st].t}>{STATUS_INFO[st].l}</Badge>
-                <div style={{ textAlign:'right', minWidth:90 }}>
-                  <div style={{ fontWeight:700, fontFamily:'Outfit', fontSize:15, color: c.tipo_transacao === 'receita' ? 'var(--sm-green)' : c.tipo_transacao === 'transferencia' ? 'var(--sm-text-soft)' : 'var(--sm-text)' }}>
-                    {c.tipo_transacao === 'receita' ? '+ ' : c.tipo_transacao === 'despesa' ? '- ' : ''}{fmtMoney(c.valor)}
-                  </div>
-                  <div style={{ fontSize:12, color:'var(--sm-text-soft)' }}>{fmtDate(c.vencimento)}</div>
-                </div>
-                <div style={{ display:'flex', gap:6 }}>
-                  <IconBtn icon={Edit2} onClick={()=>setModal(c)}/>
-                  <IconBtn icon={Trash2} tone="red" onClick={()=>remove(c.id)}/>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      {erroLote && <ErrorBanner message={erroLote}/>}
+      <HistoricoContas
+        contas={contasFiltradasPorPeriodo}
+        todasContas={contasVisiveis}
+        regras={regras}
+        onAlterarVarios={alterarVarios}
+        onSalvarRegra={salvarRegra}
+        onExcluirRegra={excluirRegra}
+        onToggle={togglePaga}
+        onEditar={(c) => setModal(c)}
+        onExcluir={(id) => remove(id)}
+      />
       </>
       )}
 
@@ -327,6 +331,7 @@ export function ContasPage() {
           actionError={actionErrorCartao}
           save={saveCartao} 
           remove={removeCartao} 
+          onImportarFatura={(cartaoId) => { setImportCartao(cartaoId); setImportModalStep(1); setImportModalOpen(true); }}
           onPagarFatura={async (cartaoId) => {
             if (!confirm('Deseja marcar todas as contas pendentes deste cartão como pagas?')) return;
             const pendentes = contas.filter(c => c.cartao_id === cartaoId && c.status !== 'paga');
@@ -341,6 +346,8 @@ export function ContasPage() {
       {activeTab === 'investimentos' && (
         <InvestimentosView
           investimentos={investimentos.filter(i => visao === 'Geral' ? i.visibilidade === 'Geral' : i.visibilidade === 'Individual')}
+          contas={contasVisiveis}
+          visibilidade={visao}
           saving={savingInv}
           save={saveInv}
           remove={removeInv}
@@ -356,6 +363,7 @@ export function ContasPage() {
       {importModalOpen && (
         <Modal title="Importar Extrato Bancário" onClose={() => { if (importModalStep === 2 && !confirm('Fechar sem salvar? As transações analisadas serão descartadas.')) return; setImportModalOpen(false); }} width={importModalStep === 1 ? 780 : importModalStep === 2 ? 1160 : 520}>
           <ImportExtratoForm
+            cartaoInicial={importCartao}
             onStepChange={setImportModalStep}
             familia={familia}
             contasExistentes={contas}
@@ -577,12 +585,12 @@ const DynamicSelect = ({ value, onChange, options, style }) => {
   );
 };
 
-function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange }) {
+function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange, cartaoInicial = '' }) {
   const [files, setFiles] = useState([]);
   const [progresso, setProgresso] = useState(null); // { texto } enquanto lê ou salva
   const [limiteLinhas, setLimiteLinhas] = useState(200);
   const [defaultResponsavel, setDefaultResponsavel] = useState('');
-  const [defaultCartao, setDefaultCartao] = useState('');
+  const [defaultCartao, setDefaultCartao] = useState(cartaoInicial || '');
   const [defaultVisibilidade, setDefaultVisibilidade] = useState('Geral');
   const [preview, setPreview] = useState([]);
   const [step, setStep] = useState(1);
@@ -1184,7 +1192,7 @@ function CartaoForm({ cartao, saving, actionError, onSave, onClose }) {
   );
 }
 
-function CartoesView({ cartoes, contas, familia = [], saving, actionError, save, remove, onPagarFatura }) {
+function CartoesView({ cartoes, contas, familia = [], saving, actionError, save, remove, onPagarFatura, onImportarFatura }) {
   const [modal, setModal] = useState(null);
   const [detalheId, setDetalheId] = useState(null);
 
@@ -1229,6 +1237,9 @@ function CartoesView({ cartoes, contas, familia = [], saving, actionError, save,
                       <span>Disp. {fmtMoney(r.disponivel)}</span>
                       <span>Vence dia {c.dia_vencimento}</span>
                     </div>
+                    {r.ultimoPagamento && (
+                      <div style={{ marginTop: 4 }}>Último pagamento: <strong style={{ color: 'var(--sm-text)' }}>{fmtMoney(r.ultimoPagamento.valor)}</strong> em {fmtDate(r.ultimoPagamento.vencimento)}</div>
+                    )}
                   </div>
                 </div>
               );
@@ -1243,6 +1254,7 @@ function CartoesView({ cartoes, contas, familia = [], saving, actionError, save,
               onEditar={() => setModal(detalhe)}
               onExcluir={() => { remove(detalhe.id); setDetalheId(null); }}
               onFechar={() => setDetalheId(null)}
+              onImportarFatura={onImportarFatura ? () => onImportarFatura(detalhe.id) : undefined}
             />
           )}
         </>
@@ -1288,12 +1300,12 @@ function ContaForm({ conta, cartoes, familia, saving, onSave, onClose }) {
 
       <Field label="Descrição"><Input required value={form.descricao} onChange={e => set('descricao', e.target.value)} placeholder={form.tipo_transacao === 'receita' ? 'Ex: Salário do mês' : 'Ex: Conta de luz'} /></Field>
       <div className="grid-2">
-        <Field label="Categoria"><SelectWithCustom options={form.tipo_transacao === 'receita' ? RECEITA_CATEGORIAS : CONTA_CATEGORIAS} value={form.categoria} onChange={val => set('categoria', val)} /></Field>
+        <Field label="Categoria"><SelectWithCustom options={form.tipo_transacao === 'receita' ? RECEITA_CATEGORIAS : form.tipo_transacao === 'transferencia' ? TRANSFERENCIA_CATEGORIAS : CONTA_CATEGORIAS} value={form.categoria} onChange={val => set('categoria', val)} /></Field>
         <Field label="Valor (R$)"><Input required type="number" step="0.01" min="0" value={form.valor} onChange={e => set('valor', e.target.value)} /></Field>
       </div>
       <div className="grid-2">
-        <Field label={form.tipo_transacao === 'receita' ? 'Data de Recebimento' : 'Vencimento'}><Input required type="date" value={form.vencimento} onChange={e => set('vencimento', e.target.value)} /></Field>
-        <Field label={form.tipo_transacao === 'receita' ? 'Forma de Recebimento' : 'Forma de Pagamento'}>
+        <Field label={form.tipo_transacao === 'receita' ? 'Data de Recebimento' : form.tipo_transacao === 'transferencia' ? 'Data' : 'Vencimento'}><Input required type="date" value={form.vencimento} onChange={e => set('vencimento', e.target.value)} /></Field>
+        <Field label={form.tipo_transacao === 'receita' ? 'Forma de Recebimento' : form.tipo_transacao === 'transferencia' ? 'Forma' : 'Forma de Pagamento'}>
           <Select value={form.forma} onChange={e => { set('forma', e.target.value); if (e.target.value !== 'Cartão') set('cartao_id', ''); }}>
             {['Boleto', 'Débito automático', 'Cartão', 'Pix', 'Dinheiro', 'Transferência Bancária'].map(f => <option key={f}>{f}</option>)}
           </Select>
@@ -1314,7 +1326,7 @@ function ContaForm({ conta, cartoes, familia, saving, onSave, onClose }) {
         <Field label="Visibilidade"><Select value={form.visibilidade} onChange={e => set('visibilidade', e.target.value)}>{VISIBILIDADE_OPCOES.map(v => <option key={v}>{v}</option>)}</Select></Field>
       </div>
       
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={form.status === 'paga'} onChange={e => set('status', e.target.checked ? 'paga' : 'pendente')} /> {form.tipo_transacao === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'}</label>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={form.status === 'paga'} onChange={e => set('status', e.target.checked ? 'paga' : 'pendente')} /> {form.tipo_transacao === 'receita' ? 'Já recebida' : form.tipo_transacao === 'transferencia' ? 'Já realizada' : 'Já paga'}</label>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
         <Btn variant="secondary" onClick={onClose}>Cancelar</Btn>
         <Btn type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</Btn>

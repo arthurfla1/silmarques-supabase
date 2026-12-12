@@ -57,3 +57,36 @@ Para conferir: `grep -rn "it.fails\|teste.bug(" frontend/src supabase/tests/10_r
 
 Os testes usam uma família fictícia em `frontend/src/test/fixtures.js` (contas, estoque, veículo etc.),
 com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes é `America/Fortaleza`.
+
+### IA das categorias (limite grátis do Gemini)
+- Transferências e palavras óbvias (rendimento, iFood, farmácia, posto, energia...) são classificadas sem IA.
+- Cada descrição diferente vai uma vez só para a IA, em blocos de 150.
+- Erro 429/limite: mensagem em português dizendo que o extrato foi lido e os sem categoria ficaram "Outros"; nos próximos arquivos da mesma importação a IA não é chamada de novo.
+
+### Cofrinho / caixinha
+- `movimentoCofrinho` (extratos.js): aplicação/guardado = "🐷 Guardado no Cofrinho", resgate = "🐷 Resgate do Cofrinho"; rendimento e "resgate de limite adicional" não contam.
+- Continuam como transferência (fora de receitas e despesas); o dashboard mostra guardado, resgatado e o que ficou no período.
+
+### Natureza financeira (naturezaFinanceira.test.js)
+- despesa: Paga / A pagar / Vence em breve / Vencida · receita: Recebida / A receber / Atrasada
+- reserva (cofrinho): Guardado / Resgatado / Programado · entre contas: Realizada / Agendada
+- Totais: receitas, despesas, vencidas e saldo; cofrinho e transferência ficam "fora do saldo".
+- O banco continua com status 'paga' (já aconteceu) / 'pendente'; só a tela muda a palavra.
+
+### Histórico: busca, filtros, agrupar e edição em lote (criterios.test.js, ModulePages.test.jsx)
+- Busca por texto, categoria, banco e valor ("35,50", "1.287,91"); filtros de situação, categoria, forma, banco, origem, valor e "IA sugeriu".
+- Agrupar parecidos (descrição sem números, ou só o começo, ex. "PAGAMENTO DE PIX QR CODE"); selecionar o grupo e mudar natureza/categoria de todos.
+- Edição rápida na linha; "Lembrar para as próximas importações" cria regra (texto sem acento/pontuação) com natureza; aplicar nos outros que batem.
+- Regras com natureza (migration 018) mudam o tipo na importação; a regra mais específica ganha. Lançamento importado guarda o banco.
+
+### Cartões
+- Pagamentos da fatura achados no extrato da conta (nome do banco + pagamento, ou "Pagamento de fatura" no extrato do mesmo banco); média e último pagamento.
+- Sem fatura importada: aviso + "Importar fatura deste cartão" (abre a importação com o cartão escolhido).
+
+### Caixinhas dos extratos (caixinhas.test.js)
+- Por banco: guardado, resgatado, rendimentos, líquido e mês a mês; criar/atualizar caixinha ligada ao extrato (investimentos.banco_extrato).
+- Cofrinho programado (pendente) não conta como guardado.
+
+### KPIs
+- Dashboard de contas: recebido/a receber, variação vs período anterior, % guardado do que recebeu, a pagar e vencido.
+- Início: só despesa gera alerta de conta vencida; KPIs de recebido, saldo e cofrinho.

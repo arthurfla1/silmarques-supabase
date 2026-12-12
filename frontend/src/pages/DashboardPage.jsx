@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { dashboardApi } from '../api/db';
-import { Receipt, ShoppingCart, Package, Sparkles, Car, FileText, Award, Bell, CheckCircle2, AlertCircle, AlertTriangle, DollarSign } from 'lucide-react';
+import { Receipt, ShoppingCart, Package, Sparkles, Car, FileText, Award, Bell, CheckCircle2, AlertCircle, AlertTriangle, DollarSign, TrendingUp, PiggyBank } from 'lucide-react';
 import { Card, SectionHeader, Metric, EmptyState, Badge, Row, HealthRing, LoadingScreen, ErrorBanner } from '../components/ui';
-import { fmtMoney, todayStr } from '../lib/constants';
+import { fmtMoney, todayStr, naturezaDe, totaisPorNatureza } from '../lib/constants';
 
 export function ProtectedRoute({ children }) {
   const { user, profile, loading } = useAuth();
@@ -76,7 +76,8 @@ export function DashboardPage() {
     return Math.round((new Date(d + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
   };
 
-  const contasPendentes = contasParaMostrar.filter(c => c.status !== 'paga');
+  // Só conta a pagar vence: receita a receber, cofrinho e transferência não viram alerta de "conta".
+  const contasPendentes = contasParaMostrar.filter(c => c.status !== 'paga' && naturezaDe(c) === 'despesa');
   const contas_vencidas = contasPendentes.filter(c => daysDiff(c.vencimento) < 0).map(c => ({ ...c, dias: daysDiff(c.vencimento) }));
   const contas_proximas = contasPendentes.filter(c => { const d = daysDiff(c.vencimento); return d !== null && d >= 0 && d <= 7; }).map(c => ({ ...c, dias: daysDiff(c.vencimento) })).sort((a, b) => a.dias - b.dias);
   
@@ -87,10 +88,14 @@ export function DashboardPage() {
 
   // Gastos = só despesas. Receitas (salário) e transferências (pagamento de fatura) não entram.
   const despesasNoPeriodo = contasNoPeriodo.filter(c => (c.tipo_transacao || 'despesa') === 'despesa');
+  const nat = totaisPorNatureza(contasNoPeriodo);
   const financeiro = {
     gastos_mes: despesasNoPeriodo.reduce((s, c) => s + Number(c.valor), 0),
     gastos_pagos: despesasNoPeriodo.filter(c => c.status === 'paga').reduce((s, c) => s + Number(c.valor), 0),
-    gastos_pendentes: despesasNoPeriodo.filter(c => c.status !== 'paga').reduce((s, c) => s + Number(c.valor), 0)
+    gastos_pendentes: despesasNoPeriodo.filter(c => c.status !== 'paga').reduce((s, c) => s + Number(c.valor), 0),
+    recebido: nat.recebido,
+    saldo: nat.saldo,
+    guardado: Math.round((nat.guardado - nat.resgatado) * 100) / 100,
   };
 
   // Only show these in Geral view since they don't belong to individuals
@@ -168,10 +173,13 @@ export function DashboardPage() {
               <option value="ano_atual">Ano Atual</option>
             </select>
           </div>
-          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))', gap:12 }}>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,135px),1fr))', gap:12 }}>
             <Metric icon={DollarSign} label="Gastos previstos" value={fmtMoney(financeiro.gastos_mes)}/>
             <Metric icon={CheckCircle2} label="Já pago" value={fmtMoney(financeiro.gastos_pagos)} tone="green"/>
             <Metric icon={AlertCircle} label="A pagar" value={fmtMoney(financeiro.gastos_pendentes)} tone="amber"/>
+            <Metric icon={TrendingUp} label="Recebido" value={fmtMoney(financeiro.recebido)} tone="green"/>
+            <Metric icon={DollarSign} label="Saldo do período" value={fmtMoney(financeiro.saldo)} tone={financeiro.saldo >= 0 ? 'green' : 'red'}/>
+            {financeiro.guardado !== 0 && <Metric icon={PiggyBank} label={financeiro.guardado > 0 ? 'Guardado no cofrinho' : 'Tirado do cofrinho'} value={fmtMoney(Math.abs(financeiro.guardado))} tone="blue"/>}
             <Metric icon={Sparkles} label="Tarefas concluídas hoje" value={tarefas_concluidas_hoje} tone="blue"/>
           </div>
         </Card>
@@ -197,7 +205,7 @@ export function DashboardPage() {
             </div>}
       </Card>
 
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))', gap:16 }}>
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,260px),1fr))', gap:16 }}>
         {[
           { icon:Receipt, title:'Contas a vencer', route:'/contas', items: contas_proximas.slice(0,4).map(c=>({ left:c.descricao, right:fmtMoney(c.valor), badge:<Badge tone={c.dias<=2?'amber':'neutral'}>{c.dias}d</Badge> })), empty:'Nenhuma conta próxima' },
           { icon:ShoppingCart, title:'Lista de compras', route:'/compras', items: lista_compras_pendentes.slice(0,4).map(c=>({ left:c.produto, right:`${c.quantidade} ${c.unidade}`, badge:<Badge tone={c.tipo==='feira'?'green':'blue'}>{c.tipo}</Badge> })), empty:'Lista vazia' },

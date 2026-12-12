@@ -225,3 +225,92 @@ export function valorNaFatura(c) {
 }
 export const faturaDoCartao = (cartaoId, contas) =>
   Math.max(0, Math.round(contas.filter(c => c.cartao_id === cartaoId).reduce((s, c) => s + valorNaFatura(c), 0) * 100) / 100);
+
+// Cofrinho / caixinha / reserva: dinheiro que sai da conta para guardar e volta no resgate.
+// São transferências (não são gasto nem renda); a categoria guarda a direção.
+export const CATEGORIA_COFRINHO_GUARDADO = '🐷 Guardado no Cofrinho';
+export const CATEGORIA_COFRINHO_RESGATE = '🐷 Resgate do Cofrinho';
+
+/** Guardado, resgatado e o líquido (guardado − resgatado) dos lançamentos informados. */
+export function resumoCofrinho(contas) {
+  let guardado = 0, resgatado = 0, qtd = 0;
+  for (const c of contas) {
+    if (c.status === 'pendente') continue; // programado ainda não conta
+    if (c.categoria === CATEGORIA_COFRINHO_GUARDADO) { guardado += Number(c.valor || 0); qtd++; }
+    else if (c.categoria === CATEGORIA_COFRINHO_RESGATE) { resgatado += Number(c.valor || 0); qtd++; }
+  }
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { guardado: r2(guardado), resgatado: r2(resgatado), liquido: r2(guardado - resgatado), qtd };
+}
+
+// Transferência = dinheiro que só muda de lugar (não é gasto nem renda).
+export const TRANSFERENCIA_CATEGORIAS = ['🔄 Transferência', CATEGORIA_COFRINHO_GUARDADO, CATEGORIA_COFRINHO_RESGATE];
+
+/**
+ * Natureza financeira do lançamento:
+ *  - 'despesa'      → eu pago (conta, compra)
+ *  - 'receita'      → eu recebo (salário, rendimento, estorno)
+ *  - 'reserva'      → guardar ou resgatar do cofrinho/caixinha
+ *  - 'movimentacao' → entre minhas contas, pagamento da fatura do cartão
+ * Reserva e movimentação não entram em receitas, despesas nem no saldo.
+ */
+export function naturezaDe(c) {
+  if (c?.categoria === CATEGORIA_COFRINHO_GUARDADO || c?.categoria === CATEGORIA_COFRINHO_RESGATE) return 'reserva';
+  if (c?.tipo_transacao === 'transferencia') return 'movimentacao';
+  if (c?.tipo_transacao === 'receita') return 'receita';
+  return 'despesa';
+}
+
+/**
+ * Situação para mostrar na tela, com a palavra certa para cada natureza.
+ * O banco continua guardando só status 'paga' (já aconteceu) ou 'pendente' (ainda vai acontecer).
+ * chave: 'feito' | 'aberto' | 'proximo' | 'atrasado'
+ */
+export function situacaoDe(c, dias = daysUntil(c?.vencimento)) {
+  const natureza = naturezaDe(c);
+  const feito = c?.status === 'paga';
+  const atrasado = !feito && dias !== null && dias < 0;
+  const proximo = !feito && !atrasado && dias !== null && dias <= 3;
+  const chave = feito ? 'feito' : atrasado ? 'atrasado' : proximo ? 'proximo' : 'aberto';
+  const ROTULOS = {
+    despesa:      { feito: ['Paga', 'green'],       aberto: ['A pagar', 'neutral'],    proximo: ['Vence em breve', 'amber'], atrasado: ['Vencida', 'red'] },
+    receita:      { feito: ['Recebida', 'green'],   aberto: ['A receber', 'blue'],     proximo: ['A receber', 'blue'],      atrasado: ['Atrasada', 'amber'] },
+    movimentacao: { feito: ['Realizada', 'neutral'], aberto: ['Agendada', 'neutral'],  proximo: ['Agendada', 'neutral'],    atrasado: ['Agendada', 'neutral'] },
+    reserva: c?.categoria === CATEGORIA_COFRINHO_RESGATE
+      ?           { feito: ['Resgatado', 'blue'],   aberto: ['Resgate programado', 'neutral'], proximo: ['Resgate programado', 'neutral'], atrasado: ['Resgate programado', 'neutral'] }
+      :           { feito: ['Guardado', 'blue'],    aberto: ['Programado', 'neutral'], proximo: ['Programado', 'neutral'],   atrasado: ['Programado', 'neutral'] },
+  };
+  const [rotulo, tom] = ROTULOS[natureza][chave];
+  // Só conta vencida é problema; receita atrasada é aviso; transferência agendada não "vence".
+  const alerta = natureza === 'despesa' ? chave === 'atrasado' : natureza === 'receita' ? chave === 'atrasado' : false;
+  return { natureza, chave, rotulo, tom, feito, alerta };
+}
+
+/** Texto do botão de marcar, conforme a natureza. */
+export function acaoDeMarcar(c) {
+  const n = naturezaDe(c), feito = c?.status === 'paga';
+  if (n === 'receita') return feito ? 'Desmarcar recebimento' : 'Marcar como recebida';
+  if (n === 'despesa') return feito ? 'Desmarcar pagamento' : 'Marcar como paga';
+  if (n === 'reserva') return feito ? 'Marcar como programado' : (c.categoria === CATEGORIA_COFRINHO_RESGATE ? 'Marcar como resgatado' : 'Marcar como guardado');
+  return feito ? 'Marcar como agendada' : 'Marcar como realizada';
+}
+
+/** Totais do período separados por natureza (reserva e movimentação não entram no saldo). */
+export function totaisPorNatureza(contas) {
+  const t = { recebido: 0, aReceber: 0, pago: 0, aPagar: 0, vencido: 0, guardado: 0, resgatado: 0, movimentado: 0 };
+  for (const c of contas) {
+    const v = Number(c.valor || 0);
+    const s = situacaoDe(c);
+    if (s.natureza === 'receita') s.feito ? (t.recebido += v) : (t.aReceber += v);
+    else if (s.natureza === 'despesa') { s.feito ? (t.pago += v) : (t.aPagar += v); if (s.chave === 'atrasado') t.vencido += v; }
+    // Cofrinho e transferência: só o que já aconteceu (programado ainda não mexeu no dinheiro).
+    else if (!s.feito) continue;
+    else if (s.natureza === 'reserva') c.categoria === CATEGORIA_COFRINHO_RESGATE ? (t.resgatado += v) : (t.guardado += v);
+    else t.movimentado += v;
+  }
+  for (const k in t) t[k] = Math.round(t[k] * 100) / 100;
+  t.receitas = Math.round((t.recebido + t.aReceber) * 100) / 100;
+  t.despesas = Math.round((t.pago + t.aPagar) * 100) / 100;
+  t.saldo = Math.round((t.receitas - t.despesas) * 100) / 100;
+  return t;
+}

@@ -46,6 +46,116 @@ describe('Contas', () => {
     ['Conta de Luz', 'Internet Fibra', 'Supermercado do Mês'].forEach(d => expect(screen.getAllByText(d).length).toBeGreaterThan(0));
   });
 
+  it('histórico usa a palavra certa para cada natureza e separa os totais', async () => {
+    sb().db.contas.push(
+      { id: 'c-cof', household_id: HH, descricao: 'SAÍDA - APLICACAO COFRINHOS', categoria: '🐷 Guardado no Cofrinho', valor: 500, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+      { id: 'c-tr', household_id: HH, descricao: 'PIX para minha outra conta', categoria: '🔄 Transferência', valor: 700, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+    );
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: 'Histórico de Contas' }));
+    const linha = (d) => screen.getByText(d).closest('[data-testid="linha-lancamento"]');
+    expect(linha('Salário Arthur').textContent).toContain('Recebida');
+    expect(linha('Salário Arthur').textContent).not.toMatch(/\bPaga\b/);
+    expect(screen.getByText('Salário Arthur').style.textDecoration).toBe('none'); // receita não fica riscada
+    expect(linha('SAÍDA - APLICACAO COFRINHOS').textContent).toContain('Guardado');
+    expect(linha('PIX para minha outra conta').textContent).toContain('Realizada');
+    expect(linha('Conta de Luz').textContent).toContain('Vencida');
+    const tot = screen.getByTestId('totais-contas').textContent.replace(/\s+/g, ' ');
+    expect(tot).toContain('ReceitasR$ 3.000,00');
+    expect(tot).not.toContain('R$ 4.370,50'); // nada de somar salário + contas + cofrinho num "total"
+    const fora = screen.getByTestId('fora-do-saldo').textContent.replace(/\s+/g, ' ');
+    expect(fora).toContain('Guardado R$ 500,00');
+    expect(fora).toContain('Entre contas / fatura R$ 700,00');
+    // filtro por natureza (o botão mostra quantos tem)
+    await app.user.click(screen.getByRole('button', { name: /^Receitas \d+$/ }));
+    expect(screen.queryByText('Conta de Luz')).toBeNull();
+    expect(screen.getByText('Salário Arthur')).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: /^🐷 Reservas \d+$/ }));
+    expect(screen.getByText('SAÍDA - APLICACAO COFRINHOS')).toBeInTheDocument();
+    expect(screen.queryByText('Salário Arthur')).toBeNull();
+  });
+
+  describe('histórico: buscar, agrupar e mudar em lote', () => {
+    const pix = (id, nome, valor) => ({ id, household_id: HH, descricao: `PAGAMENTO DE PIX QR CODE - ${nome}`, categoria: '✨ Outros', valor, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'despesa', categoria_confirmada: false, origem_importacao: 'pdf', banco: 'Itaú', forma: 'Pix' });
+    const abrir = async () => {
+      sb().db.contas.push(
+        pix('p1', 'MERCADINHO SAO JOSE', 60), pix('p2', 'MERCADINHO SAO JOSE', 35.5), pix('p3', 'ROSANA DA SILVA', 30),
+        { id: 'r1', household_id: HH, descricao: 'RESGATE - COFRINHOS', categoria: '✨ Outros', valor: 1300, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'despesa', categoria_confirmada: false, origem_importacao: 'pdf', banco: 'Itaú' },
+      );
+      app = await renderApp('/contas');
+      await app.user.click(screen.getByRole('button', { name: 'Histórico de Contas' }));
+    };
+
+    it('busca por texto e por valor', async () => {
+      await abrir();
+      const busca = screen.getByLabelText('Buscar lançamento');
+      await app.user.type(busca, 'mercadinho');
+      expect(screen.getAllByText(/MERCADINHO SAO JOSE/)).toHaveLength(2);
+      expect(screen.queryByText(/ROSANA/)).toBeNull();
+      await app.user.clear(busca);
+      await app.user.type(busca, '35,50');
+      expect(screen.getAllByText(/MERCADINHO SAO JOSE/)).toHaveLength(1);
+      expect(screen.getByTestId('resumo-filtro').textContent).toContain('1 lançamentos');
+    });
+
+    it('filtros avançados: banco, origem e só o que a IA sugeriu', async () => {
+      await abrir();
+      await app.user.click(screen.getByRole('button', { name: /Filtros/ }));
+      setValue(screen.getByLabelText('Banco'), 'Itaú');
+      expect(screen.getByTestId('resumo-filtro').textContent).toContain('4 lançamentos');
+      expect(screen.getByRole('button', { name: /Filtros \(1\)/ })).toBeInTheDocument();
+      setValue(screen.getByLabelText('Origem'), 'manual');
+      expect(screen.getByText('Nenhum lançamento encontrado')).toBeInTheDocument();
+    });
+
+    it('agrupar parecidos pelo começo junta os Pix QR Code; mudar o grupo todo de uma vez', async () => {
+      await abrir();
+      await app.user.click(screen.getByRole('button', { name: /Agrupar parecidos/ }));
+      setValue(screen.getByLabelText('Agrupar pela'), 'inicio');
+      const grupo = screen.getAllByTestId('grupo').find(g => g.textContent.includes('PAGAMENTO DE PIX QR CODE'));
+      expect(grupo.textContent).toContain('3×');
+      await app.user.click(within(grupo).getByRole('checkbox'));
+      const barra = screen.getByTestId('barra-lote').closest('div[style*="sticky"]') || screen.getByTestId('barra-lote').parentElement;
+      expect(screen.getByTestId('barra-lote').textContent).toContain('3 selecionados');
+      setValue(within(barra).getByLabelText('Nova natureza'), 'despesa');
+      setValue(within(barra).getByLabelText('Nova categoria'), '🛒 Supermercado');
+      await app.user.click(within(barra).getByRole('button', { name: 'Aplicar em 3' }));
+      await waitFor(() => expect(sb().callsFor('contas', 'update').length).toBeGreaterThan(0));
+      const pixs = sb().db.contas.filter(c => c.id.startsWith('p'));
+      expect(pixs.map(c => [c.categoria, c.tipo_transacao, c.categoria_confirmada])).toEqual([
+        ['🛒 Supermercado', 'despesa', true], ['🛒 Supermercado', 'despesa', true], ['🛒 Supermercado', 'despesa', true],
+      ]);
+      expect(screen.queryByTestId('barra-lote')).toBeNull(); // seleção limpa depois de aplicar
+    });
+
+    it('edição rápida: resgate do cofrinho vira reserva e cria regra para as próximas importações', async () => {
+      await abrir();
+      const linha = screen.getByText('RESGATE - COFRINHOS').closest('[data-testid="linha-lancamento"]');
+      await app.user.click(within(linha).getByTitle('Mudar natureza e categoria'));
+      const ed = within(screen.getByTestId('edicao-rapida').parentElement);
+      setValue(ed.getByLabelText('Nova natureza'), 'resgate');
+      await app.user.click(ed.getByRole('checkbox', { name: /Lembrar para as próximas importações/ }));
+      expect(ed.getByLabelText('Texto da regra')).toHaveValue('resgate cofrinhos');
+      await app.user.click(ed.getByRole('button', { name: 'Salvar' }));
+      const novaRegra = () => sb().db.regras_classificacao?.find(r => r.palavra_chave === 'resgate cofrinhos');
+      await waitFor(() => expect(novaRegra()).toBeTruthy());
+      expect(sb().db.contas.find(c => c.id === 'r1')).toMatchObject({ tipo_transacao: 'transferencia', categoria: '🐷 Resgate do Cofrinho', categoria_confirmada: true });
+      expect(novaRegra()).toMatchObject({ household_id: HH, palavra_chave: 'resgate cofrinhos', categoria: '🐷 Resgate do Cofrinho', tipo_transacao: 'transferencia' });
+      expect(await screen.findByText('Resgatado')).toBeInTheDocument();
+      await app.user.click(screen.getByRole('button', { name: /Regras automáticas \(\d+\)/ }));
+      expect(screen.getByTestId('lista-regras').textContent).toContain('resgate cofrinhos');
+    });
+
+    it('erro do banco na edição em lote aparece e não perde a seleção', async () => {
+      await abrir();
+      await app.user.click(screen.getByRole('checkbox', { name: 'Selecionar PAGAMENTO DE PIX QR CODE - ROSANA DA SILVA' }));
+      sb().failNext('contas', 'update', 'permission denied for table contas');
+      await app.user.click(within(screen.getByTestId('barra-lote').parentElement).getByRole('button', { name: /Confirmar 1 como estão/ }));
+      expect(await screen.findAllByText(/permission denied/)).not.toHaveLength(0);
+      expect(screen.getByTestId('barra-lote')).toBeInTheDocument();
+    });
+  });
+
   it('Nova conta grava no banco com a residência certa', async () => {
     app = await renderApp('/contas');
     await app.user.click(screen.getByRole('button', { name: 'Nova conta' }));
@@ -256,7 +366,43 @@ ${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
 });
 
 // ── CARTÕES ─────────────────────────────────────────────────────────────────
+describe('Caixinhas dos extratos', () => {
+  it('mostra guardado/resgatado/rendimentos do Itaú e cria a caixinha ligada ao extrato', async () => {
+    sb().db.contas.push(
+      { id: 'cx1', household_id: HH, descricao: 'SAÍDA - APLICACAO COFRINHOS', categoria: '🐷 Guardado no Cofrinho', valor: 1000, vencimento: dia(-10), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia', banco: 'Itaú' },
+      { id: 'cx2', household_id: HH, descricao: 'ENTRADA - RESGATE COFRINHOS', categoria: '🐷 Resgate do Cofrinho', valor: 250, vencimento: dia(-5), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia', banco: 'Itaú' },
+      { id: 'cx3', household_id: HH, descricao: 'REND PAGO APLIC AUT MAIS', categoria: '📈 Rendimentos / Investimentos', valor: 2.5, vencimento: dia(-4), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'receita', banco: 'Itaú' },
+    );
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: 'Investimentos e Caixinhas' }));
+    await app.user.click(screen.getByRole('button', { name: /Caixinhas \/ Metas/ }));
+    const card = screen.getAllByTestId('caixinha-extrato').find(x => x.textContent.includes('Itaú')).parentElement;
+    const t = card.textContent.replace(/\s+/g, ' ');
+    expect(t).toContain('🐷 GuardadoR$ 1.000,00');
+    expect(t).toContain('ResgatadoR$ 250,00');
+    expect(t).toContain('📈 RendimentosR$ 2,50');
+    expect(t).toContain('Ficou guardadoR$ 750,00');
+    await app.user.click(within(card).getByRole('button', { name: 'Criar caixinha' }));
+    await waitFor(() => expect(sb().db.investimentos.some(i => i.banco_extrato === 'Itaú')).toBe(true));
+    expect(sb().db.investimentos.find(i => i.banco_extrato === 'Itaú')).toMatchObject({ nome: 'Cofrinho Itaú', is_caixinha: true, valor_investido: 750, valor_atual: 752.5, household_id: HH });
+    expect(await screen.findByRole('button', { name: 'Atualizar pelo extrato' })).toBeInTheDocument();
+  });
+});
+
 describe('Cartões', () => {
+  it('"Importar fatura deste cartão" abre a importação com o cartão já escolhido', async () => {
+    sb().db.contas = sb().db.contas.filter(c => !c.cartao_id); // nenhuma fatura importada
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: 'Meus Cartões' }));
+    const semFatura = sb().db.cartoes.find(k => k.nome === 'Nubank Roxinho');
+    const cartao = screen.getByRole('button', { name: /Nubank Roxinho/ });
+    await app.user.click(cartao);
+    await app.user.click(within(cartao).getByRole('button', { name: 'Ver detalhes' }));
+    await app.user.click(screen.getByRole('button', { name: 'Importar fatura deste cartão' }));
+    const m = modal('Importar Extrato Bancário');
+    expect(m.getAllByRole('combobox').some(sel => sel.value === semFatura.id)).toBe(true);
+  });
+
   const abrirCartoes = async () => {
     app = await renderApp('/contas');
     await app.user.click(screen.getByRole('button', { name: 'Meus Cartões' }));
@@ -352,6 +498,20 @@ describe('Início (dashboard)', () => {
       'Arroz está em falta (mín. 2 Kg)',
       'Tarefa urgente: Limpar banheiro (Banheiros)',
     ].forEach(a => expect(screen.getByText(a)).toBeInTheDocument());
+  });
+
+  it('receita a receber, cofrinho e transferência atrasados não viram alerta de "conta"; KPIs separam recebido e saldo', async () => {
+    sb().db.contas.push(
+      { id: 'x1', household_id: HH, descricao: 'Freela atrasado', categoria: '🚀 Renda Extra / Freelance', valor: 400, vencimento: dia(-3), status: 'pendente', visibilidade: 'Geral', tipo_transacao: 'receita' },
+      { id: 'x2', household_id: HH, descricao: 'Cofrinho programado', categoria: '🐷 Guardado no Cofrinho', valor: 200, vencimento: dia(-3), status: 'pendente', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+      { id: 'x3', household_id: HH, descricao: 'Guardei no cofrinho', categoria: '🐷 Guardado no Cofrinho', valor: 300, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+    );
+    app = await renderApp('/');
+    expect(screen.queryByText(/Freela atrasado/)).toBeNull();
+    expect(screen.queryByText(/Cofrinho programado/)).toBeNull();
+    const t = texto();
+    expect(t).toContain('RecebidoR$ 3.000,00');
+    expect(t).toContain('Guardado no cofrinhoR$ 300,00');
   });
 
   it('"ver tudo" leva ao módulo', async () => {

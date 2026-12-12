@@ -181,7 +181,37 @@ function makeTableApi(table, orderBy = 'created_at') {
 }
 
 // ── MÓDULOS ──────────────────────────────────────────────────
-export const contasApi = makeTableApi('contas', 'vencimento');
+export const contasApi = {
+  ...makeTableApi('contas', 'vencimento'),
+  /** Mesma alteração em vários lançamentos (edição em lote do histórico). Devolve as linhas alteradas. */
+  async updateMany(ids, payload) {
+    if (!ids.length) return [];
+    const clean = { ...payload };
+    ['id', 'household_id', 'created_at', 'user_id', 'visibilidade'].forEach(k => delete clean[k]);
+    const alteradas = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      alteradas.push(...check(await supabase.from('contas').update(clean).in('id', ids.slice(i, i + 200)).select()));
+    }
+    return alteradas;
+  },
+};
+
+/** Regras automáticas: "quando a descrição tiver X, use a categoria Y (e a natureza Z)". */
+export const regrasApi = {
+  async list() {
+    const household_id = await getHouseholdId();
+    return check(await supabase.from('regras_classificacao').select('*').eq('household_id', household_id).order('created_at', { ascending: false }));
+  },
+  async salvar({ palavra_chave, categoria, tipo_transacao = null }) {
+    const household_id = await getHouseholdId();
+    const regra = { household_id, palavra_chave: palavra_chave.trim().toLowerCase(), categoria, tipo_transacao };
+    return check(await supabase.from('regras_classificacao')
+      .upsert(regra, { onConflict: 'household_id,palavra_chave' }).select().single());
+  },
+  async remove(id) {
+    check(await supabase.from('regras_classificacao').delete().eq('id', id));
+  },
+};
 export const cartoesApi = makeTableApi('cartoes', 'nome');
 export const estoqueApi = makeTableApi('estoque', 'nome');
 export const comprasApi = {

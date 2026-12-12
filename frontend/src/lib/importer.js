@@ -1,6 +1,8 @@
 import { extrairPaginasPdf, pareceExtratoNubank, lerExtratoNubankPDF } from './extratoPdf';
 import { lerExtratoPdfGenerico, tirarDadosPessoais } from './extratoPdfGenerico';
-import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData } from './extratos';
+import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData, movimentoCofrinho } from './extratos';
+import { CATEGORIA_COFRINHO_GUARDADO, CATEGORIA_COFRINHO_RESGATE } from './constants';
+import { regraBate } from './criterios';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase } from './supabase';
 
@@ -80,6 +82,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
     tipo_transacao: tipoDoLancamento(l, extrato.ehCartao, extrato.titular),
     forma: formaDoLancamento(l, extrato.ehCartao),
     categoriaBanco: categoriaDoBanco(l.categoriaBanco),
+    cofrinho: movimentoCofrinho(l),
   }));
 
   // 4. Hash (base da deduplicação). Duas compras iguais no mesmo dia viram #1 e #2, não uma só.
@@ -139,13 +142,26 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
   
   for (let i = 0; i < transacoesNovas.length; i++) {
     const t = transacoesNovas[i];
-    const regra = regras?.find(r => t.descricao.toLowerCase().includes(r.palavra_chave.toLowerCase()));
-    
+    // Regra criada pelo usuário: compara sem acento/maiúscula; a mais específica (texto maior) ganha.
+    const regra = (regras || [])
+      .filter(r => r.palavra_chave && regraBate(r.palavra_chave, t.descricao))
+      .sort((a, b) => b.palavra_chave.length - a.palavra_chave.length)[0];
+
     if (regra) {
+      if (regra.tipo_transacao) t.tipo_transacao = regra.tipo_transacao;
       paraInserir[i] = { t, categoria: regra.categoria, confirmada: true };
+    } else if (t.tipo_transacao === 'transferencia' && t.cofrinho) {
+      // Aplicação / resgate de cofrinho ou caixinha: a categoria guarda se entrou ou saiu.
+      paraInserir[i] = { t, categoria: t.cofrinho === 'guardado' ? CATEGORIA_COFRINHO_GUARDADO : CATEGORIA_COFRINHO_RESGATE, confirmada: true };
+    } else if (t.tipo_transacao === 'transferencia') {
+      // Transferência entre contas próprias, aplicação/resgate: não precisa de IA.
+      paraInserir[i] = { t, categoria: '🔄 Transferência', confirmada: false };
     } else if (t.categoriaBanco) {
       // Categoria que o próprio banco mandou no arquivo: boa sugestão, mas o usuário confirma.
       paraInserir[i] = { t, categoria: t.categoriaBanco, confirmada: false };
+    } else if (categoriaPorPalavra(t.descricao, t.tipo_transacao)) {
+      // Palavras óbvias (iFood, farmácia, posto, rendimento...) já resolvem sem gastar IA.
+      paraInserir[i] = { t, categoria: matchMap[categoriaPorPalavra(t.descricao, t.tipo_transacao)], confirmada: false };
     } else {
       paraInserir[i] = { t, categoria: '✨ Outros', confirmada: false };
       transacoesComIA.push({ index: i, descricao: t.descricao });
@@ -156,15 +172,23 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
   //    Em blocos de até 80 transações (um mês cheio pode passar de 100).
   //    Na importação de vários arquivos, a mesma descrição não é perguntada de novo (cache).
   const cache = opcoes.cacheCategorias;
-  const perguntar = [];
+  const estadoIA = opcoes.estadoIA || {};
+  const pendentes = [];
   for (const item of transacoesComIA) {
     const chave = normalizar(item.descricao);
     if (cache && cache.has(chave)) paraInserir[item.index].categoria = cache.get(chave);
-    else perguntar.push(item);
+    else pendentes.push({ ...item, chave });
   }
-  if (model && perguntar.length > 0) {
-    for (let ini = 0; ini < perguntar.length; ini += 80) {
-      const bloco = perguntar.slice(ini, ini + 80);
+  // Cada descrição diferente é perguntada uma vez só (extrato repete muito "PIX ENVIADO FULANO").
+  const porChave = new Map();
+  pendentes.forEach(item => {
+    if (!porChave.has(item.chave)) porChave.set(item.chave, { descricao: item.descricao, indices: [] });
+    porChave.get(item.chave).indices.push(item.index);
+  });
+  const perguntar = [...porChave.values()];
+  if (model && perguntar.length > 0 && !estadoIA.esgotada) {
+    for (let ini = 0; ini < perguntar.length; ini += 150) {
+      const bloco = perguntar.slice(ini, ini + 150);
       try {
         const prompt = `Classifique as seguintes transações bancárias.
 Escolha apenas UMA chave desta lista para cada transação: ${chavesPermitidas}.
@@ -185,22 +209,21 @@ ${bloco.map(x => `- ${x.descricao}`).join('\n')}`;
 
         if (Array.isArray(categoriasIA)) {
           for (let j = 0; j < bloco.length; j++) {
-            const idxObj = bloco[j];
-            let resposta = (categoriasIA[j] || '').toLowerCase().replace(/[^a-z_]/g, '');
-
+            const resposta = String(categoriasIA[j] || '').toLowerCase().replace(/[^a-z_]/g, '');
             let categoriaFinal = '✨ Outros';
             if (matchMap[resposta]) categoriaFinal = matchMap[resposta];
             else {
               const achou = Object.keys(matchMap).find(k => resposta.includes(k));
               if (achou) categoriaFinal = matchMap[achou];
             }
-            paraInserir[idxObj.index].categoria = categoriaFinal;
-            if (cache && categoriaFinal !== '✨ Outros') cache.set(normalizar(idxObj.descricao), categoriaFinal);
+            bloco[j].indices.forEach(idx => { paraInserir[idx].categoria = categoriaFinal; });
+            if (cache && categoriaFinal !== '✨ Outros') cache.set(normalizar(bloco[j].descricao), categoriaFinal);
           }
         }
       } catch (e) {
         console.error('Erro na requisição em lote da IA:', e);
-        avisar('Erro na IA: ' + e.message);
+        estadoIA.esgotada = true; // não tenta de novo nos próximos arquivos desta importação
+        avisar(mensagemErroIA(e));
         break; // IA fora do ar: o resto fica como "Outros" em vez de repetir o erro
       }
     }
@@ -231,6 +254,7 @@ ${bloco.map(x => `- ${x.descricao}`).join('\n')}`;
       cartao_id: extrato.ehCartao ? (defaultCartao || null) : null,
       tipo_transacao: t.tipo_transacao,
       natureza_custo: t.tipo_transacao === 'despesa' ? 'variavel' : null,
+      banco: nomeDoBanco(extrato),
       hash_dedup: t.hash,
       importacao_id: importacao?.id,
       categoria_confirmada: confirmada,
@@ -271,6 +295,7 @@ export async function processarVariosExtratos(files, householdId, defaultRespons
   const lista = [...files].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true }));
   const avisos = new Set();
   const cacheCategorias = new Map();
+  const estadoIA = {};
   const conhecidas = [...contasExistentes];
   const arquivos = [];
   const transacoes = [];
@@ -281,6 +306,7 @@ export async function processarVariosExtratos(files, householdId, defaultRespons
       const r = await processarExtratoCSV(f, householdId, defaultResponsavel, defaultVisibilidade, defaultCartao, conhecidas, {
         avisar: (msg) => avisos.add(msg),
         cacheCategorias,
+        estadoIA,
       });
       r.transacoes.forEach(t => { t.arquivo = f.name; });
       transacoes.push(...r.transacoes);
@@ -374,8 +400,65 @@ ${linhas.slice(i, i + 250).join('\n')}`;
       }
     } catch (e) {
       console.error('IA não conseguiu ler o PDF:', e);
+      if (ehLimiteDaIA(e)) throw new Error(mensagemErroIA(e));
     }
   }
   return { ...base, lancamentos, ehCartao, lidoPorIA: true, leituraAutomatica: true, conferencia: null,
     banco: { ...base.banco, nome: base.banco.nome.replace('(PDF', '(PDF lido pela IA') } };
+}
+
+/** O Gemini grátis tem limite de pedidos por dia/minuto: erro 429 / "quota". */
+export function ehLimiteDaIA(e) {
+  const m = String(e?.message || e || '');
+  return /\b429\b|quota|rate.?limit|resource.?exhausted|too many requests/i.test(m);
+}
+
+export function mensagemErroIA(e) {
+  if (ehLimiteDaIA(e)) {
+    return 'A IA que sugere as categorias atingiu o limite gratuito do Gemini (pedidos por dia). ' +
+      'O extrato foi lido normalmente: os lançamentos que ela não classificou ficaram como "Outros" — ' +
+      'dá para ajustar na revisão, ou importar de novo amanhã (não duplica).';
+  }
+  return 'A IA que sugere as categorias falhou (' + String(e?.message || e).slice(0, 160) + '). ' +
+    'O extrato foi lido normalmente; os lançamentos sem categoria ficaram como "Outros".';
+}
+
+// Palavras que resolvem a categoria sem IA. Devolve a chave do matchMap ou null.
+const PALAVRAS_CATEGORIA = [
+  ['rendimentos', /\b(rend(imento)?s? pago|rendimento|juros (s\/ )?(capital|poupanca)|dividendo|remuneracao aplicacao)/],
+  ['salario', /\b(salario|folha de pagamento|pagto salario|proventos|vencimentos)\b/],
+  ['restaurantes', /\b(ifood|ifd\*|restaurante|lanchonete|burger|mcdonald|habib|pizzaria|churrascaria|rappi)/],
+  ['padaria', /\b(padaria|panificadora|panificacao)/],
+  ['supermercado', /\b(supermercado|supermerc|mercadinho|atacadao|assai|atacarejo|carrefour|gbarbosa|g barbosa|hiperideal|extra hiper|pao de acucar|mateus)/],
+  ['farmacia', /\b(farmacia|drogaria|droga raia|drogasil|pague menos|panvel|pacheco)/],
+  ['transporte', /\b(posto|combustive|auto posto|shell|ipiranga|petrobras|br mania|uber|99 ?app|99pop|estacionamento|pedagio|sem parar|veloe|conectcar)/],
+  ['streaming', /\b(netflix|spotify|disney|prime video|amazon prime|hbo|max\.com|globoplay|youtube premium|deezer|apple\.com\/bill|paramount)/],
+  ['energia', /\b(energisa|coelba|enel|neoenergia|cemig|copel|celpe|cosern|light s\.?a|equatorial)/],
+  ['agua', /\b(deso|saneamento|sabesp|embasa|compesa|cagece|casal|caern|copasa|cedae)\b/],
+  ['internet', /\b(internet|fibra|net virtua|brisanet|desktop)\b/],
+  ['online', /\b(mercado ?livre|mercadolivre|shopee|amazon|magalu|magazine luiza|aliexpress|shein|americanas)/],
+  ['impostos', /\b(iof|darf|ipva|iptu|das simples|gru|tributo|imposto)\b/],
+  ['cartoes', /\b(pagamento (de )?fatura|pagto fatura|fatura cartao|pag fatura|int fatura)/],
+  ['seguro', /\bseguro\b/],
+  ['aluguel', /\baluguel\b/],
+  ['condominio', /\bcondominio\b/],
+  ['pet', /\b(petshop|pet shop|petz|cobasi|veterinari)/],
+  ['cinema', /\b(cinema|cinemark|cinepolis|ingresso\.com)/],
+];
+export function categoriaPorPalavra(descricao, tipo) {
+  const d = normalizar(descricao || '');
+  for (const [chave, re] of PALAVRAS_CATEGORIA) {
+    if (!re.test(d)) continue;
+    // Entrada só pode ser categoria de entrada; saída só de saída.
+    const deEntrada = ['rendimentos', 'salario'].includes(chave);
+    if (tipo === 'receita' ? deEntrada : !deEntrada) return chave;
+  }
+  return null;
+}
+
+/** Nome limpo do banco do extrato ("Itaú (PDF, fatura)" -> "Itaú"); null se não reconhecido. */
+export function nomeDoBanco(extrato) {
+  const nome = String(extrato?.banco?.nome || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  if (!nome || /^(pdf|ofx|csv|desconhecido|gen[eé]rico|banco)$/i.test(nome) || /n[aã]o identificado|gen[eé]rico|desconhecido/i.test(nome)) return null;
+  return nome;
 }
