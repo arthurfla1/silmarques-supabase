@@ -90,3 +90,23 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 ### KPIs
 - Dashboard de contas: recebido/a receber, variação vs período anterior, % guardado do que recebeu, a pagar e vencido.
 - Início: só despesa gera alerta de conta vencida; KPIs de recebido, saldo e cofrinho.
+
+### Testes visuais (`npm run test:visual`, Playwright + Chrome instalado)
+- `frontend/visual/historico.html` mostra o histórico com lançamentos inventados (descrição longa, valor de R$ 128 mil, todas as naturezas).
+- Roda em computador (1280), tablet (820) e celular (390), nos temas claro e escuro, e confere:
+  sem rolagem para o lado; nenhuma parte da linha por cima da outra nem fora dela; valor em uma linha e inteiro;
+  selo de situação sem cortar; descrição mostrando pelo menos 24 letras; fontes ≥ 14/12 px; botões ≥ 32 px;
+  contraste WCAG (4,5:1 na descrição); no computador, linhas da mesma altura e colunas alinhadas; no celular, situação/valor/ações embaixo do texto.
+- As fotos ficam em `frontend/visual/capturas/` (fora do git) para conferir a olho.
+
+### Importação em segundo plano e conferência (RevisaoExtrato.test.jsx, visual/revisao.visual.js)
+- A leitura roda no `ImportacaoContext` (fora da janela): "Continuar usando o app" fecha a janela e deixa o progresso no canto; ao terminar, pop-up "Extrato pronto" (e notificação do navegador se a aba estiver escondida e houver permissão). Erro de leitura também avisa.
+- "Depois" deixa um botão discreto para voltar; fechar a conferência não perde nada; "Descartar" pede confirmação.
+- Conferência: resumo (para salvar, entradas, saídas, cofrinho), conferências do extrato e avisos (sem alert), filtros com contagem, busca, natureza/categoria por linha, "marcar todos" só do filtro, rodapé fixo; salvar grava só os marcados, mostra a conclusão com totais e faz as telas recarregarem.
+- Visual: computador/tablet/celular × claro/escuro, sem sobreposição, valores e números inteiros, seletores largos o bastante, colunas alinhadas, aviso inteiro na tela.
+
+### Todas as telas em todos os aparelhos (`visual/telas.visual.js`)
+- `visual/app.html` roda o app inteiro no Chrome com o Supabase falso (`visual/supabaseVisual.js`, via `vite.visual.config.js`), com dados difíceis (nomes longos, R$ 128 mil, cofrinho, 3 cartões).
+- Abre as 14 telas (login, início, contas: dashboard/histórico/cartões/investimentos, compras, estoque, limpeza, veículos, documentos, patrimônio, família, relatórios) em computador, tablet e celular, claro e escuro, e falha se:
+  a tela der erro; houver rolagem para o lado; algo sair da tela; texto vazar da própria caixa; texto menor que 10,5 px; botão/campo menor que 30×30 px no celular.
+- Fotos de todas as telas em `frontend/visual/capturas/telas/`.

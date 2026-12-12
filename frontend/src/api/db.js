@@ -6,7 +6,7 @@
  * do Supabase, para facilitar o tratamento de erro no frontend.
  */
 import { supabase, getClienteCadastro } from '../lib/supabase';
-import { todayStr } from '../lib/constants';
+import { todayStr, naturezaDe } from '../lib/constants';
 
 // ── helper ──────────────────────────────────────────────────
 function check({ data, error }) {
@@ -398,7 +398,9 @@ export const dashboardApi = {
       supabase.from('patrimonio').select('*').eq('household_id', household_id),
     ]);
 
-    const totalContas = (contas || []).reduce((s, c) => s + Number(c.valor), 0);
+    // Gasto = só despesa. Receita, cofrinho e transferência entre contas não são gasto.
+    const despesas = (contas || []).filter(c => naturezaDe(c) === 'despesa');
+    const totalContas = despesas.reduce((s, c) => s + Number(c.valor), 0);
     const totalVeiculos = (veiculos || []).reduce((s, v) => s + (v.manutencoes || []).reduce((ss, m) => ss + Number(m.valor), 0), 0);
     const totalPatrimonio = (patrimonio || []).reduce((s, b) => s + Number(b.valor), 0);
     const totalEstoque = (estoque || []).reduce((s, i) => s + Number(i.valor) * Number(i.quantidade), 0);
@@ -409,14 +411,20 @@ export const dashboardApi = {
 
     return {
       totais: { contas: totalContas, veiculos: totalVeiculos, patrimonio: totalPatrimonio, estoque: totalEstoque },
-      contas_pagas: (contas || []).filter(c => c.status === 'paga').length,
-      contas_pendentes: (contas || []).filter(c => c.status !== 'paga').length,
+      contas_pagas: despesas.filter(c => c.status === 'paga').length,
+      contas_pendentes: despesas.filter(c => c.status !== 'paga').length,
       tarefas_concluidas: (limpeza || []).filter(t => t.status === 'concluida').length,
       tarefas_pendentes: (limpeza || []).filter(t => t.status === 'pendente').length,
-      gastos_por_categoria_contas: Object.entries((contas || []).reduce((acc, c) => {
-        acc[c.categoria] = (acc[c.categoria] || 0) + Number(c.valor);
-        return acc;
-      }, {})).map(([name, valor]) => ({ name, valor })).filter(c => c.valor > 0).sort((a, b) => b.valor - a.valor),
+      gastos_por_categoria_contas: (() => {
+        const lista = Object.entries(despesas.reduce((acc, c) => {
+          acc[c.categoria] = (acc[c.categoria] || 0) + Number(c.valor);
+          return acc;
+        }, {})).map(([name, valor]) => ({ name, valor })).filter(c => c.valor > 0).sort((a, b) => b.valor - a.valor);
+        // As 7 maiores e o resto junto, para o gráfico caber (inclusive no celular)
+        if (lista.length <= 8) return lista;
+        const resto = lista.slice(7).reduce((s, c) => s + c.valor, 0);
+        return [...lista.slice(0, 7), { name: 'Outras categorias', valor: resto }];
+      })(),
       valor_patrimonio_por_categoria: BEM_CATS.map(name => ({
         name, valor: (patrimonio || []).filter(b => b.categoria === name).reduce((s, b) => s + Number(b.valor), 0)
       })).filter(c => c.valor > 0),

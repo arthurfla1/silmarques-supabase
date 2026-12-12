@@ -277,7 +277,7 @@ export function situacaoDe(c, dias = daysUntil(c?.vencimento)) {
     receita:      { feito: ['Recebida', 'green'],   aberto: ['A receber', 'blue'],     proximo: ['A receber', 'blue'],      atrasado: ['Atrasada', 'amber'] },
     movimentacao: { feito: ['Realizada', 'neutral'], aberto: ['Agendada', 'neutral'],  proximo: ['Agendada', 'neutral'],    atrasado: ['Agendada', 'neutral'] },
     reserva: c?.categoria === CATEGORIA_COFRINHO_RESGATE
-      ?           { feito: ['Resgatado', 'blue'],   aberto: ['Resgate programado', 'neutral'], proximo: ['Resgate programado', 'neutral'], atrasado: ['Resgate programado', 'neutral'] }
+      ?           { feito: ['Resgatado', 'blue'],   aberto: ['Programado', 'neutral'], proximo: ['Programado', 'neutral'], atrasado: ['Programado', 'neutral'] }
       :           { feito: ['Guardado', 'blue'],    aberto: ['Programado', 'neutral'], proximo: ['Programado', 'neutral'],   atrasado: ['Programado', 'neutral'] },
   };
   const [rotulo, tom] = ROTULOS[natureza][chave];

@@ -240,7 +240,7 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
             <div style={{ height: 300 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} paddingAngle={2} dataKey="value" nameKey="name">
+                  <Pie data={pieData} cx="50%" cy="45%" innerRadius="45%" outerRadius="72%" paddingAngle={2} dataKey="value" nameKey="name">
                     {pieData.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                     ))}
@@ -290,14 +290,14 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
                 const variacao = valAnt > 0 ? ((valAtual - valAnt) / valAnt) * 100 : 100;
                 const isMaior = variacao > 0;
                 return (
-                  <div key={cat} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px', background: 'var(--sm-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--sm-border)' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--sm-text)', width: 140 }}>{cat}</div>
-                    <div style={{ flex: 1, display: 'flex', gap: 20, alignItems: 'center' }}>
-                      <div style={{ width: 120 }}>
+                  <div key={cat} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px 16px', padding: '10px 12px', background: 'var(--sm-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--sm-border)' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--sm-text)', flex: '1 1 140px', minWidth: 0 }}>{cat}</div>
+                    <div style={{ flex: '1 1 260px', display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 11, color: 'var(--sm-text-soft)' }}>Atual</div>
                         <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtMoney(valAtual)}</div>
                       </div>
-                      <div style={{ width: 120 }}>
+                      <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 11, color: 'var(--sm-text-soft)' }}>Anterior</div>
                         <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--sm-text-soft)' }}>{fmtMoney(valAnt)}</div>
                       </div>

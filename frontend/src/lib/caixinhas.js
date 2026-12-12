@@ -48,7 +48,10 @@ export function caixinhasDosExtratos(contas) {
       identificado: b.banco !== SEM_BANCO,
       guardado, resgatado, rendimentos,
       liquido: r2(guardado - resgatado),
-      saldoEstimado: r2(guardado - resgatado + rendimentos),
+      // O rendimento do cofrinho fica dentro dele e não aparece no extrato da conta;
+      // os "rendimentos" do extrato são da conta (ex.: aplicação automática). Por isso
+      // a estimativa pelo extrato é só guardado − resgatado.
+      saldoEstimado: r2(guardado - resgatado),
       temCofrinho: guardado > 0 || resgatado > 0,
       qtd: b.qtd, primeira: b.primeira, ultima: b.ultima,
       meses: [...b.meses.values()].sort((a, z) => z.mes.localeCompare(a.mes))
@@ -57,10 +60,23 @@ export function caixinhasDosExtratos(contas) {
   }).sort((a, z) => (z.guardado + z.resgatado + z.rendimentos) - (a.guardado + a.resgatado + a.rendimentos));
 }
 
-/** Valores para criar/atualizar a caixinha ligada ao extrato de um banco (nunca negativos). */
-export function valoresDaCaixinha(resumo) {
-  return {
-    valor_investido: Math.max(0, resumo.liquido),
-    valor_atual: Math.max(0, resumo.saldoEstimado),
-  };
+/**
+ * Valores para criar/atualizar a caixinha ligada ao extrato de um banco (nunca negativos).
+ * valor_investido = o que entrou líquido pelo extrato (guardado − resgatado).
+ * valor_atual = saldo no banco. Ao atualizar uma caixinha que já tinha saldo informado,
+ * o rendimento já acumulado (atual − investido) é mantido e só os novos depósitos/resgates entram.
+ */
+export function valoresDaCaixinha(resumo, ligada = null) {
+  const investido = Math.max(0, resumo.liquido);
+  if (!ligada) return { valor_investido: investido, valor_atual: investido };
+  const rendimentoAcumulado = Number(ligada.valor_atual || 0) - Number(ligada.valor_investido || 0);
+  return { valor_investido: investido, valor_atual: r2(Math.max(0, investido + rendimentoAcumulado)) };
+}
+
+/** Rendimento do cofrinho = saldo informado − o que entrou líquido (e o % sobre isso). */
+export function rendimentoDaCaixinha(caixinha) {
+  if (!caixinha) return null;
+  const investido = Number(caixinha.valor_investido || 0);
+  const valor = r2(Number(caixinha.valor_atual || 0) - investido);
+  return { valor, pct: investido > 0 ? Math.round((valor / investido) * 1000) / 10 : null };
 }

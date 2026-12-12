@@ -59,6 +59,7 @@ export function HistoricoContas({ contas, todasContas = contas, regras = [], onA
 
   return (
     <div>
+      <style>{CSS_LINHA}</style>
       {/* Busca + modo de ver */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
         <div style={{ position: 'relative', flex: '1 1 260px' }}>
@@ -383,41 +384,77 @@ function EdicaoRapida({ c, todasContas, onCancelar, onAplicar }) {
   );
 }
 
+// Linha em colunas fixas: seleção | marcar | descrição + detalhes | situação | valor | ações.
+// No celular vira duas linhas (valor ao lado do texto; situação e ações embaixo).
+const CSS_LINHA = `
+.hc-linha{display:grid;grid-template-columns:18px 32px minmax(0,1fr) 132px 136px 76px;grid-template-areas:"sel tog main sit val acoes";
+  align-items:center;column-gap:14px;row-gap:8px;padding:12px 16px;min-height:68px;box-sizing:border-box;
+  background:var(--sm-surface);border:1px solid var(--sm-border);border-radius:14px}
+.hc-linha.hc-compacta{min-height:56px;padding:8px 12px}
+.hc-sel{grid-area:sel;width:16px;height:16px;margin:0;cursor:pointer}
+.hc-tog{grid-area:tog;display:flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;cursor:pointer;width:32px;height:32px}
+.hc-main{grid-area:main;min-width:0;display:flex;flex-direction:column;gap:5px}
+.hc-titulo{display:flex;align-items:center;gap:6px;min-width:0}
+.hc-desc{font-weight:600;font-size:14.5px;line-height:1.3;color:var(--sm-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.hc-tag{flex:none;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;white-space:nowrap;line-height:1.4}
+.hc-tag-neutra{background:var(--sm-border);color:var(--sm-text-soft)}
+.hc-tag-ia{background:var(--sm-amber-light);color:var(--sm-amber)}
+.hc-meta{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--sm-text-soft)}
+.hc-cat{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:230px;height:26px;padding:0 10px;border-radius:999px;
+  border:1px solid var(--sm-border);background:var(--sm-bg);color:var(--sm-text);font-size:12.5px;font-weight:500;cursor:pointer;line-height:1}
+.hc-cat span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hc-cat:hover{border-color:var(--sm-text-faint)}
+.hc-info{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hc-sit{grid-area:sit;justify-self:center}
+.hc-val{grid-area:val;text-align:right;white-space:nowrap}
+.hc-valor{font-weight:700;font-family:Outfit,sans-serif;font-size:15.5px;line-height:1.25}
+.hc-data{font-size:12px;color:var(--sm-text-soft);margin-top:2px}
+.hc-acoes{grid-area:acoes;display:flex;gap:6px;justify-content:flex-end}
+@media (max-width:1024px){
+  .hc-linha{grid-template-columns:18px 32px minmax(0,1fr) 112px 128px 76px}
+  .hc-titulo{flex-wrap:wrap;row-gap:4px}
+  .hc-desc{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;flex:0 1 auto;max-width:100%}
+}
+@media (max-width:720px){
+  .hc-linha{grid-template-columns:18px 32px minmax(0,1fr) auto auto;grid-template-areas:"sel tog main main main" "sit sit sit val acoes";column-gap:10px;padding:12px}
+  .hc-sit{justify-self:start;min-width:0}
+  .hc-val{text-align:right}
+  .hc-cat{max-width:160px}
+}
+`;
+
 function LinhaLancamento({ c, marcado, onMarcar, onToggle, onEditar, onExcluir, onEdicaoRapida, compacta }) {
   const st = situacaoDe(c);
-  const riscar = st.natureza === 'despesa' && st.feito;
+  const meta = [c.forma, c.banco, c.responsavel].filter(Boolean).join(' · ');
+  const corValor = st.natureza === 'receita' ? 'var(--sm-green)' : st.natureza === 'reserva' ? 'var(--sm-blue)' : st.natureza === 'movimentacao' ? 'var(--sm-text-soft)' : 'var(--sm-text)';
   return (
-    <div data-testid="linha-lancamento">
-    <Card style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: compacta ? '8px 12px' : undefined }}>
-      <input type="checkbox" aria-label={`Selecionar ${c.descricao}`} checked={marcado} onChange={e => onMarcar(e.target.checked)} />
-      <button type="button" onClick={() => onToggle(c)} title={acaoDeMarcar(c)} aria-label={acaoDeMarcar(c)} style={{ background: 'transparent', border: 'none', color: c.status === 'paga' ? 'var(--sm-green)' : 'var(--sm-text-faint)', display: 'flex', cursor: 'pointer', padding: 0 }}>
+    <div data-testid="linha-lancamento" className={`hc-linha${compacta ? ' hc-compacta' : ''}`}>
+      <input className="hc-sel" type="checkbox" aria-label={`Selecionar ${c.descricao}`} checked={marcado} onChange={e => onMarcar(e.target.checked)} />
+      <button type="button" className="hc-tog" onClick={() => onToggle(c)} title={acaoDeMarcar(c)} aria-label={acaoDeMarcar(c)} style={{ color: c.status === 'paga' ? 'var(--sm-green)' : 'var(--sm-text-faint)' }}>
         {c.status === 'paga' ? <CheckCircle2 size={22} /> : <Circle size={22} />}
       </button>
-      <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <div style={{ fontWeight: 600, fontSize: 14.5, textDecoration: riscar ? 'line-through' : 'none', color: riscar ? 'var(--sm-text-faint)' : 'var(--sm-text)', overflowWrap: 'anywhere' }}>{c.descricao}</div>
-          {c.visibilidade === 'Individual' && <Badge tone="neutral">Individual</Badge>}
-          {c.categoria_confirmada === false && <Badge tone="amber">⚠️ IA sugeriu</Badge>}
+      <div className="hc-main">
+        <div className="hc-titulo">
+          <span className="hc-desc" title={c.descricao}>{c.descricao}</span>
+          {c.visibilidade === 'Individual' && <span className="hc-tag hc-tag-neutra">Individual</span>}
+          {c.categoria_confirmada === false && <span className="hc-tag hc-tag-ia">⚠️ IA sugeriu</span>}
         </div>
-        <div style={{ fontSize: 12.5, color: 'var(--sm-text-soft)', marginTop: 2, display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="hc-meta">
           {onEdicaoRapida
-            ? <button type="button" onClick={onEdicaoRapida} title="Mudar natureza e categoria" style={{ background: 'var(--sm-bg)', border: '1px dashed var(--sm-border)', borderRadius: 6, padding: '1px 6px', cursor: 'pointer', color: 'var(--sm-text)', fontSize: 12.5 }}>{c.categoria || 'Sem categoria'} ✎</button>
-            : <span>{c.categoria}</span>}
-          <span>· {c.forma || '—'}{c.banco ? ` · ${c.banco}` : ''}{c.responsavel ? ` · ${c.responsavel}` : ''}</span>
+            ? <button type="button" className="hc-cat" onClick={onEdicaoRapida} title="Mudar natureza e categoria"><span>{c.categoria || 'Sem categoria'}</span><Edit2 size={12} color="var(--sm-text-faint)" /></button>
+            : <span className="hc-cat" style={{ cursor: 'default' }}><span>{c.categoria}</span></span>}
+          {meta && <span className="hc-info" title={meta}>{meta}</span>}
         </div>
       </div>
-      <Badge tone={st.tom}>{st.rotulo}</Badge>
-      <div style={{ textAlign: 'right', minWidth: 96 }}>
-        <div style={{ fontWeight: 700, fontFamily: 'Outfit', fontSize: 15, color: st.natureza === 'receita' ? 'var(--sm-green)' : st.natureza === 'reserva' ? 'var(--sm-blue)' : st.natureza === 'movimentacao' ? 'var(--sm-text-soft)' : 'var(--sm-text)' }}>
-          {{ receita: '+ ', despesa: '− ', reserva: '🐷 ', movimentacao: '↔ ' }[st.natureza]}{fmtMoney(c.valor)}
-        </div>
-        <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>{fmtDate(c.vencimento)}</div>
+      <div className="hc-sit" data-testid="situacao"><Badge tone={st.tom}>{st.rotulo}</Badge></div>
+      <div className="hc-val">
+        <div className="hc-valor" data-testid="valor" style={{ color: corValor }}>{{ receita: '+ ', despesa: '− ', reserva: '🐷 ', movimentacao: '↔ ' }[st.natureza]}{fmtMoney(c.valor)}</div>
+        <div className="hc-data">{fmtDate(c.vencimento)}</div>
       </div>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div className="hc-acoes" data-testid="acoes">
         <IconBtn icon={Edit2} title="Editar" onClick={() => onEditar(c)} />
         <IconBtn icon={Trash2} tone="red" title="Excluir" onClick={() => onExcluir(c.id)} />
       </div>
-    </Card>
     </div>
   );
 }

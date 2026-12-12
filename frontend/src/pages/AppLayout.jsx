@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/contexts';
 import { authApi } from '../api/db';
 import { Modal, Field, Input, Btn, ErrorBanner, Avatar } from '../components/ui';
+import { ImportacaoProvider } from '../context/ImportacaoContext';
+import { ImportacaoGlobal } from '../components/RevisaoExtrato';
 const NAV = [
   { to:'/', label:'Início', icon:Home, end:true, roles:['Administrador','Morador','Colaborador'] },
   { to:'/contas', label:'Contas', icon:Receipt, roles:['Administrador','Morador'] },
@@ -115,6 +117,7 @@ export default function AppLayout() {
   }
 
   return (
+    <ImportacaoProvider>
     <div style={{ display:'flex', minHeight:'100vh' }}>
       {/* Desktop sidebar */}
       <div className="sm-sidebar" style={{ width:232, flexShrink:0, borderRight:'1px solid var(--sm-border)', position:'sticky', top:0, height:'100vh' }}>
@@ -133,9 +136,9 @@ export default function AppLayout() {
       <main style={{ flex:1, minWidth:0, paddingBottom:76 }}>
         {/* Mobile topbar */}
         <div className="sm-topbar" style={{ display:'none', alignItems:'center', justifyContent:'space-between', padding:'14px 16px', borderBottom:'1px solid var(--sm-border)', background:'var(--sm-surface)', position:'sticky', top:0, zIndex:50 }}>
-          <button onClick={()=>setSidebarOpen(true)} style={{ background:'transparent', border:'none', color:'var(--sm-text)', display:'flex' }}><Menu size={22}/></button>
+          <button onClick={()=>setSidebarOpen(true)} aria-label="Abrir menu" style={{ background:'transparent', border:'none', color:'var(--sm-text)', display:'flex', alignItems:'center', justifyContent:'center', width:40, height:40, margin:-9 }}><Menu size={22}/></button>
           <div style={{ fontFamily:'Outfit', fontWeight:700, fontSize:15 }}>{currentNav.label}</div>
-          <button onClick={toggleTheme} style={{ background:'transparent', border:'none', color:'var(--sm-text)', display:'flex' }}>{theme==='light'?<Moon size={20}/>:<Sun size={20}/>}</button>
+          <button onClick={toggleTheme} aria-label={theme==='light'?'Modo escuro':'Modo claro'} style={{ background:'transparent', border:'none', color:'var(--sm-text)', display:'flex', alignItems:'center', justifyContent:'center', width:40, height:40, margin:-9 }}>{theme==='light'?<Moon size={20}/>:<Sun size={20}/>}</button>
         </div>
 
         <div style={{ maxWidth:1180, margin:'0 auto', padding:'24px 24px' }} className="sm-content">
@@ -194,7 +197,10 @@ export default function AppLayout() {
           .sm-content{padding:16px!important;}
         }
       `}</style>
+      {/* Importação de extrato em segundo plano: progresso, aviso de pronto e conferência */}
+      <ImportacaoGlobal/>
     </div>
+    </ImportacaoProvider>
   );
 }
 
