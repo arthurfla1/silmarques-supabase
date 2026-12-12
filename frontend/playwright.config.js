@@ -17,7 +17,7 @@ export default defineConfig({
   },
   projects: Object.entries(telas).map(([name, viewport]) => ({ name, use: { viewport } })),
   webServer: {
-    command: 'npx vite --port 5199 --strictPort',
+    command: 'npx vite --config vite.visual.config.js --port 5199 --strictPort',
     url: 'http://localhost:5199/visual/historico.html',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

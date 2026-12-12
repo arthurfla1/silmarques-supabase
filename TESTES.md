@@ -104,3 +104,9 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 - "Depois" deixa um botão discreto para voltar; fechar a conferência não perde nada; "Descartar" pede confirmação.
 - Conferência: resumo (para salvar, entradas, saídas, cofrinho), conferências do extrato e avisos (sem alert), filtros com contagem, busca, natureza/categoria por linha, "marcar todos" só do filtro, rodapé fixo; salvar grava só os marcados, mostra a conclusão com totais e faz as telas recarregarem.
 - Visual: computador/tablet/celular × claro/escuro, sem sobreposição, valores e números inteiros, seletores largos o bastante, colunas alinhadas, aviso inteiro na tela.
+
+### Todas as telas em todos os aparelhos (`visual/telas.visual.js`)
+- `visual/app.html` roda o app inteiro no Chrome com o Supabase falso (`visual/supabaseVisual.js`, via `vite.visual.config.js`), com dados difíceis (nomes longos, R$ 128 mil, cofrinho, 3 cartões).
+- Abre as 14 telas (login, início, contas: dashboard/histórico/cartões/investimentos, compras, estoque, limpeza, veículos, documentos, patrimônio, família, relatórios) em computador, tablet e celular, claro e escuro, e falha se:
+  a tela der erro; houver rolagem para o lado; algo sair da tela; texto vazar da própria caixa; texto menor que 10,5 px; botão/campo menor que 30×30 px no celular.
+- Fotos de todas as telas em `frontend/visual/capturas/telas/`.

@@ -387,12 +387,12 @@ function EdicaoRapida({ c, todasContas, onCancelar, onAplicar }) {
 // Linha em colunas fixas: seleção | marcar | descrição + detalhes | situação | valor | ações.
 // No celular vira duas linhas (valor ao lado do texto; situação e ações embaixo).
 const CSS_LINHA = `
-.hc-linha{display:grid;grid-template-columns:18px 24px minmax(0,1fr) 132px 136px 76px;grid-template-areas:"sel tog main sit val acoes";
+.hc-linha{display:grid;grid-template-columns:18px 32px minmax(0,1fr) 132px 136px 76px;grid-template-areas:"sel tog main sit val acoes";
   align-items:center;column-gap:14px;row-gap:8px;padding:12px 16px;min-height:68px;box-sizing:border-box;
   background:var(--sm-surface);border:1px solid var(--sm-border);border-radius:14px}
 .hc-linha.hc-compacta{min-height:56px;padding:8px 12px}
 .hc-sel{grid-area:sel;width:16px;height:16px;margin:0;cursor:pointer}
-.hc-tog{grid-area:tog;display:flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;cursor:pointer;width:24px;height:24px}
+.hc-tog{grid-area:tog;display:flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;cursor:pointer;width:32px;height:32px}
 .hc-main{grid-area:main;min-width:0;display:flex;flex-direction:column;gap:5px}
 .hc-titulo{display:flex;align-items:center;gap:6px;min-width:0}
 .hc-desc{font-weight:600;font-size:14.5px;line-height:1.3;color:var(--sm-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -411,12 +411,12 @@ const CSS_LINHA = `
 .hc-data{font-size:12px;color:var(--sm-text-soft);margin-top:2px}
 .hc-acoes{grid-area:acoes;display:flex;gap:6px;justify-content:flex-end}
 @media (max-width:1024px){
-  .hc-linha{grid-template-columns:18px 24px minmax(0,1fr) 112px 128px 76px}
+  .hc-linha{grid-template-columns:18px 32px minmax(0,1fr) 112px 128px 76px}
   .hc-titulo{flex-wrap:wrap;row-gap:4px}
   .hc-desc{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;flex:0 1 auto;max-width:100%}
 }
 @media (max-width:720px){
-  .hc-linha{grid-template-columns:18px 24px minmax(0,1fr) auto auto;grid-template-areas:"sel tog main main main" "sit sit sit val acoes";column-gap:10px;padding:12px}
+  .hc-linha{grid-template-columns:18px 32px minmax(0,1fr) auto auto;grid-template-areas:"sel tog main main main" "sit sit sit val acoes";column-gap:10px;padding:12px}
   .hc-sit{justify-self:start;min-width:0}
   .hc-val{text-align:right}
   .hc-cat{max-width:160px}

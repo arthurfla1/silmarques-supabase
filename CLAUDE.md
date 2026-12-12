@@ -6,7 +6,7 @@ Projeto pessoal do Arthur: app de gestão residencial (React + Vite no `frontend
 
 1. Antes de mexer: `cd frontend && npm run check` para confirmar que está tudo verde.
 2. Fazer a mudança.
-3. Rodar `npm run check` de novo. Se mexeu em `supabase/migrations/`, rodar também `npm run test:db`. Se mexeu no visual de telas cobertas por `frontend/visual/`, rodar também `npm run test:visual` (abre no Chrome em computador, tablet e celular, claro e escuro).
+3. Rodar `npm run check` de novo. Se mexeu em `supabase/migrations/`, rodar também `npm run test:db`. Se mexeu no visual de qualquer tela, rodar também `npm run test:visual` (abre todas as telas no Chrome em computador, tablet e celular, claro e escuro). Tela nova = incluir em `frontend/visual/telas.visual.js`.
 4. Adicionar ou atualizar testes para o que mudou (ver `TESTES.md`).
 5. Só considerar pronto com tudo verde, e relatar ao Arthur o que os testes conferiram.
 

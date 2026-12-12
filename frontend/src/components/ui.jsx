@@ -192,7 +192,7 @@ export function Avatar({ name='?', size=38, url }) {
     );
   }
 
-  return <div style={{ width:size, height:size, borderRadius:'50%', background:bg+'22', color:bg, display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700, fontSize:size*.36, flexShrink:0 }}>{initials}</div>;
+  return <div style={{ width:size, height:size, borderRadius:'50%', background:bg+'22', color:bg, display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700, fontSize:Math.max(11, size*.36), flexShrink:0 }}>{initials}</div>;
 }
 export function Metric({ icon:Icon, label, value, tone='neutral' }) {
   const c = { neutral:'var(--sm-text)', green:'var(--sm-green)', amber:'var(--sm-amber)', blue:'var(--sm-blue)', red:'var(--sm-red)' }[tone];

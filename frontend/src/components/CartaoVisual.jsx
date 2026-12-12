@@ -180,7 +180,7 @@ const chip = (
 );
 
 const relevo = { fontFamily: "'OCR A Std', 'Courier New', monospace", textShadow: '0 1px 0 rgba(255,255,255,.35), 0 -1px 0 rgba(0,0,0,.45)' };
-const rotulo = { fontSize: 8, opacity: 0.75, letterSpacing: 1, whiteSpace: 'nowrap' };
+const rotulo = { fontSize: 10.5, opacity: 0.8, letterSpacing: 0.6, whiteSpace: 'nowrap' };
 const face = {
   position: 'absolute', inset: 0, borderRadius: 16, overflow: 'hidden',
   backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden',
@@ -255,7 +255,7 @@ export function CartaoVisual({ cartao, titular, disponivel, selecionado, onVerDe
             <div><div style={rotulo}>DISPONÍVEL</div><b style={{ fontSize: 12.5 }}>{fmtMoney(disponivel)}</b></div>
             <div><div style={rotulo}>MELHOR DIA</div><b style={{ fontSize: 12.5 }}>dia {melhorDiaCompra(cartao.dia_fechamento)}</b></div>
           </div>
-          <div style={{ fontSize: 7.5, lineHeight: 1.35, opacity: 0.7, padding: '0 16px', paddingRight: 110 }}>
+          <div style={{ fontSize: 10.5, lineHeight: 1.3, opacity: 0.75, padding: '0 16px', paddingRight: 110 }}>
             Cartão de uso pessoal e intransferível. {cartao.nome} · Família SilMarques.
           </div>
           <button

@@ -209,10 +209,10 @@ export function InvestimentosView({ investimentos, contas = [], visibilidade = '
 
       {syncError && <ErrorBanner message={syncError} />}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
         <div>
           {activeTab === 'carteira' && (
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '6px 16px', alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>
                 Investido: <strong style={{ color: 'var(--sm-text)' }}>{fmtMoney(totalInvestido)}</strong>
               </div>
@@ -225,7 +225,7 @@ export function InvestimentosView({ investimentos, contas = [], visibilidade = '
             </div>
           )}
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {activeTab === 'carteira' && (
             <Btn variant="secondary" icon={RefreshCw} onClick={handleSync} disabled={syncing}>
               {syncing ? 'Sincronizando...' : 'Atualizar Cotações'}

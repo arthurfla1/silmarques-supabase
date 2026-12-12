@@ -323,7 +323,7 @@ describe('dashboardApi.relatorios', () => {
   it('soma totais de contas, veículos, patrimônio e estoque', async () => {
     const r = await dashboardApi.relatorios();
     expect(r.totais).toEqual({
-      contas: 250.5 + 120 + 800 + 3000,
+      contas: 250.5 + 120 + 800, // só despesas: o salário (receita) não é gasto
       veiculos: 280 + 900,
       patrimonio: 4000,
       estoque: 1 * 6 + 6 * 5 + 3 * 3,
@@ -332,12 +332,34 @@ describe('dashboardApi.relatorios', () => {
 
   it('conta pagas/pendentes e tarefas', async () => {
     const r = await dashboardApi.relatorios();
-    expect(r).toMatchObject({ contas_pagas: 2, contas_pendentes: 2, tarefas_concluidas: 1, tarefas_pendentes: 1 });
+    // "contas" = despesas: o salário recebido não conta como conta paga
+    expect(r).toMatchObject({ contas_pagas: 1, contas_pendentes: 2, tarefas_concluidas: 1, tarefas_pendentes: 1 });
   });
 
   it('agrupa gastos por categoria do maior para o menor', async () => {
     const r = await dashboardApi.relatorios();
-    expect(r.gastos_por_categoria_contas.map(c => c.name)).toEqual(['💰 Salário', '🛒 Supermercado', '⚡ Energia', '🌐 Internet']);
+    expect(r.gastos_por_categoria_contas.map(c => c.name)).toEqual(['🛒 Supermercado', '⚡ Energia', '🌐 Internet']);
+  });
+
+  it('cofrinho, transferência entre contas e receita não entram nos gastos', async () => {
+    const base = { household_id: HH, status: 'paga', visibilidade: 'Geral', vencimento: '2026-12-01' };
+    sb().db.contas.push(
+      { ...base, id: 'r1', descricao: 'Cofrinho', categoria: '🐷 Guardado no Cofrinho', valor: 1000, tipo_transacao: 'transferencia' },
+      { ...base, id: 'r2', descricao: 'Pix p/ minha conta', categoria: '🔄 Transferência', valor: 128791.91, tipo_transacao: 'transferencia' },
+      { ...base, id: 'r3', descricao: 'Rendimento', categoria: '📈 Rendimentos / Investimentos', valor: 1, tipo_transacao: 'receita' },
+    );
+    const r = await dashboardApi.relatorios();
+    expect(r.totais.contas).toBe(1170.5);
+    expect(r.gastos_por_categoria_contas.map(c => c.name)).not.toContain('🔄 Transferência');
+    expect(r.gastos_por_categoria_contas.map(c => c.name)).not.toContain('🐷 Guardado no Cofrinho');
+  });
+
+  it('com muitas categorias, mostra as 7 maiores e junta o resto em "Outras categorias"', async () => {
+    const cats = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+    cats.forEach((c, i) => sb().db.contas.push({ id: `m${i}`, household_id: HH, descricao: c, categoria: c, valor: 1000 - i * 10, status: 'paga', visibilidade: 'Geral', tipo_transacao: 'despesa', vencimento: '2026-12-01' }));
+    const r = await dashboardApi.relatorios();
+    expect(r.gastos_por_categoria_contas).toHaveLength(8);
+    expect(r.gastos_por_categoria_contas.at(-1)).toEqual({ name: 'Outras categorias', valor: 930 + 920 + 910 + 800 + 250.5 + 120 });
   });
 
   it('gráficos por patrimônio, veículo e ambiente', async () => {

@@ -182,17 +182,18 @@ export function ContasPage() {
         }/>
       {actionError && <ErrorBanner message={actionError}/>}
       
-      <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
-        <button onClick={() => setActiveTab('dashboard')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'dashboard' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'dashboard' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+      <div className="sm-abas-contas" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, marginBottom: 20 }}>
+        <style>{'@media(max-width:720px){.sm-abas-contas{grid-template-columns:repeat(2,minmax(0,1fr))!important}.sm-abas-contas button{font-size:13px!important;padding:10px 8px!important}}'}</style>
+        <button onClick={() => setActiveTab('dashboard')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'dashboard' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'dashboard' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, textAlign: 'center', lineHeight: 1.25 }}>
           <BarChart3 size={18} /> Dashboard
         </button>
-        <button onClick={() => setActiveTab('contas')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'contas' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'contas' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <button onClick={() => setActiveTab('contas')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'contas' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'contas' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, textAlign: 'center', lineHeight: 1.25 }}>
           <Receipt size={18} /> Histórico de Contas
         </button>
-        <button onClick={() => setActiveTab('cartoes')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'cartoes' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'cartoes' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <button onClick={() => setActiveTab('cartoes')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'cartoes' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'cartoes' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, textAlign: 'center', lineHeight: 1.25 }}>
           <CreditCard size={18} /> Meus Cartões
         </button>
-        <button onClick={() => setActiveTab('investimentos')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'investimentos' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'investimentos' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <button onClick={() => setActiveTab('investimentos')} style={{ flex: 1, padding: 12, borderRadius: 12, border: 'none', background: activeTab === 'investimentos' ? 'var(--sm-red)' : 'var(--sm-surface)', color: activeTab === 'investimentos' ? '#fff' : 'var(--sm-text-soft)', fontWeight: 600, fontSize: 14, cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, textAlign: 'center', lineHeight: 1.25 }}>
           <PieChartIcon size={18} /> Investimentos e Caixinhas
         </button>
       </div>
@@ -945,9 +946,9 @@ export function EstoquePage() {
                   <div style={{ display:'flex', gap:4 }}><IconBtn icon={Edit2} onClick={()=>setModal(i)}/><IconBtn icon={Trash2} tone="red" onClick={()=>remove(i.id)}/></div>
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:8 }}>
-                  <button onClick={()=>adjustQty(i,-1)} style={{ width:28, height:28, borderRadius:8, border:'1px solid var(--sm-border)', background:'var(--sm-bg)', fontSize:16, fontWeight:700, cursor:'pointer' }}>−</button>
+                  <button onClick={()=>adjustQty(i,-1)} style={{ width:34, height:34, borderRadius:9, border:'1px solid var(--sm-border)', background:'var(--sm-bg)', color:'var(--sm-text)', fontSize:17, fontWeight:700, cursor:'pointer' }}>−</button>
                   <span style={{ fontWeight:700, fontFamily:'Outfit', fontSize:16, minWidth:50, textAlign:'center' }}>{Number(i.quantidade)} {i.unidade}</span>
-                  <button onClick={()=>adjustQty(i,1)} style={{ width:28, height:28, borderRadius:8, border:'1px solid var(--sm-border)', background:'var(--sm-bg)', fontSize:16, fontWeight:700, cursor:'pointer' }}>+</button>
+                  <button onClick={()=>adjustQty(i,1)} style={{ width:34, height:34, borderRadius:9, border:'1px solid var(--sm-border)', background:'var(--sm-bg)', color:'var(--sm-text)', fontSize:17, fontWeight:700, cursor:'pointer' }}>+</button>
                   {baixo && <Badge tone="amber">mín. {Number(i.minimo)}</Badge>}
                 </div>
                 <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--sm-text-soft)' }}>
@@ -1084,7 +1085,7 @@ export function ComprasPage() {
       <div className="no-print">
         <SectionHeader title="Lista de compras" subtitle="Feira e supermercado em uma só lista." action={<Btn icon={Plus} onClick={()=>setModal({})}>Item personalizado</Btn>}/>
         {actionError && <ErrorBanner message={actionError}/>}
-      <div style={{ display:'flex', gap:8, marginBottom:14 }}>
+      <div style={{ display:'flex', gap:8, marginBottom:14, flexWrap:'wrap' }}>
         {[{k:'todos',l:'Todos',I:ShoppingCart},{k:'feira',l:'Feira',I:Apple},{k:'mercado',l:'Mercado',I:Package},{k:'historico',l:'Histórico',I:Clock}].map(t=>(
           <button key={t.k} onClick={()=>setTab(t.k)} style={{ padding:'8px 16px', borderRadius:999, fontSize:13, fontWeight:600, border:'1px solid var(--sm-border)', background:tab===t.k?'var(--sm-red)':'transparent', color:tab===t.k?'#fff':'var(--sm-text-soft)', display:'flex', alignItems:'center', gap:6, cursor:'pointer' }}><t.I size={14}/> {t.l}</button>
         ))}
@@ -1215,15 +1216,16 @@ function CompraItem({ item, onToggle, onRemove, onEdit, hideToggle }) {
   return (
     <div style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 4px', borderBottom:'1px solid var(--sm-border)' }}>
       {!hideToggle && (
-        <button onClick={()=>onToggle(item)} style={{ background:'transparent', border:'none', color:item.comprado?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
+        <button onClick={()=>onToggle(item)} style={{ background:'transparent', border:'none', color:item.comprado?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', alignItems:'center', justifyContent:'center', minWidth:34, minHeight:34, padding:0, flex:'none', cursor:'pointer' }}>
           {item.comprado?<CheckCircle2 size={22}/>:<Circle size={22}/>}
         </button>
       )}
       <div style={{ flex:1, minWidth:0 }}>
-        <div style={{ fontSize:14, fontWeight:500, textDecoration:item.comprado?'line-through':'none', color:item.comprado?'var(--sm-text-faint)':'var(--sm-text)' }}>{item.produto}</div>
-        {item.observacoes&&<div style={{ fontSize:12, color:'var(--sm-text-soft)' }}>{item.observacoes}</div>}
+        <div style={{ fontSize:14, fontWeight:500, textDecoration:item.comprado?'line-through':'none', color:item.comprado?'var(--sm-text-faint)':'var(--sm-text)', overflowWrap:'anywhere' }}>{item.produto}</div>
+        <div style={{ fontSize:12.5, color:'var(--sm-text-soft)', overflowWrap:'anywhere' }}>
+          {Number(item.quantidade)} {item.unidade}{item.observacoes ? ` · ${item.observacoes}` : ''}
+        </div>
       </div>
-      <span style={{ fontSize:13, color:'var(--sm-text-soft)', whiteSpace:'nowrap' }}>{Number(item.quantidade)} {item.unidade}</span>
       <Badge tone={item.tipo==='feira'?'green':'blue'}>{item.tipo}</Badge>
       {onEdit && <IconBtn icon={Edit2} onClick={()=>onEdit(item)}/>}
       <IconBtn icon={Trash2} tone="red" onClick={()=>onRemove(item.id)}/>
@@ -1326,7 +1328,7 @@ export function LimpezaPage() {
         <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
           {lista.map(t=>(
             <Card key={t.id} style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-              <button onClick={()=>t.status==='concluida'?reopen(t):conclude(t)} style={{ background:'transparent', border:'none', color:t.status==='concluida'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
+              <button onClick={()=>t.status==='concluida'?reopen(t):conclude(t)} style={{ background:'transparent', border:'none', color:t.status==='concluida'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', alignItems:'center', justifyContent:'center', minWidth:34, minHeight:34, padding:0, flex:'none', cursor:'pointer' }}>
                 {t.status==='concluida'?<CheckCircle2 size={24}/>:<Circle size={24}/>}
               </button>
               <div style={{ flex:'1 1 200px', minWidth:0 }}>
@@ -1519,7 +1521,7 @@ export function VeiculosPage() {
                 const nfUrl = m.nota_fiscal_path ? (m.nota_fiscal_path.startsWith('http') ? m.nota_fiscal_path : `https://zzpzvjueortfmcyfygef.supabase.co/storage/v1/object/public/arquivos/${m.nota_fiscal_path}`) : '';
                 return (
                   <div key={m.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'10px 0', borderBottom:'1px solid var(--sm-border)', flexWrap:'wrap' }}>
-                    <button onClick={() => markManutencaoRealizada(m)} style={{ width:24, height:24, borderRadius:'50%', border:'2px solid var(--sm-border)', background:'transparent', color:'transparent', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }} title="Marcar como realizada">
+                    <button onClick={() => markManutencaoRealizada(m)} style={{ width:34, height:34, borderRadius:'50%', border:'2px solid var(--sm-border)', background:'transparent', color:'transparent', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flex:'none' }} title="Marcar como realizada">
                       <Circle size={16}/>
                     </button>
                     <div style={{ flex:'1 1 160px', minWidth:0 }}>
@@ -2126,7 +2128,7 @@ export function RelatoriosPage() {
   if (error) return <ErrorBanner message={error} onRetry={load}/>;
   if (!rel) return null;
 
-  const fmtV = v => `R$${Number(v).toFixed(0)}`;
+  const fmtV = v => (Math.abs(v) >= 1000 ? `R$${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}k` : `R$${Number(v).toFixed(0)}`);
 
   return (
     <div className="fadein">
@@ -2147,9 +2149,9 @@ export function RelatoriosPage() {
         {rel.gastos_por_categoria_contas.length>0 && (
           <Card>
             <div style={{ fontWeight:600, fontSize:14, marginBottom:12 }}>Gastos por categoria — Contas</div>
-            <div style={{ width:'100%', height:240 }}>
+            <div style={{ width:'100%', height:Math.max(200, rel.gastos_por_categoria_contas.length * 34 + 40) }}>
               <ResponsiveContainer><BarChart data={rel.gastos_por_categoria_contas} layout="vertical" margin={{ left:10, right:10 }}>
-                <XAxis type="number" tick={{ fontSize:11 }} tickFormatter={fmtV}/><YAxis type="category" dataKey="name" width={90} tick={{ fontSize:11 }}/>
+                <XAxis type="number" tick={{ fontSize:11, fill:'var(--sm-text-soft)' }} tickFormatter={fmtV}/><YAxis type="category" dataKey="name" width={118} interval={0} tick={{ fontSize:11, fill:'var(--sm-text-soft)' }} tickFormatter={n => (n.length > 18 ? n.slice(0, 17) + '…' : n)}/>
                 <Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8, background:'var(--sm-surface)', border:'1px solid var(--sm-border)', color:'var(--sm-text)' }} itemStyle={{ color:'var(--sm-text)' }}/><Bar dataKey="valor" fill="#D32F2F" radius={[0,4,4,0]}/>
               </BarChart></ResponsiveContainer>
             </div>
