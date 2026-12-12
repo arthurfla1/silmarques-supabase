@@ -57,3 +57,8 @@ Para conferir: `grep -rn "it.fails\|teste.bug(" frontend/src supabase/tests/10_r
 
 Os testes usam uma família fictícia em `frontend/src/test/fixtures.js` (contas, estoque, veículo etc.),
 com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes é `America/Fortaleza`.
+
+### IA das categorias (limite grátis do Gemini)
+- Transferências e palavras óbvias (rendimento, iFood, farmácia, posto, energia...) são classificadas sem IA.
+- Cada descrição diferente vai uma vez só para a IA, em blocos de 150.
+- Erro 429/limite: mensagem em português dizendo que o extrato foi lido e os sem categoria ficaram "Outros"; nos próximos arquivos da mesma importação a IA não é chamada de novo.

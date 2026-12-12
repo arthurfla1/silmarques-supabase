@@ -33,7 +33,7 @@ const csv = (nome, conteudo) => new File([conteudo], nome, { type: 'text/csv' })
 // Formato da fatura do cartão Nubank
 const CARTAO = `date,title,amount
 2026-12-01,Uber *Trip,23
-2026-12-02,Padaria Pão Quente,15
+2026-12-02,Loja Pão Quente,15
 2026-12-03,Pagamento recebido,-500
 2026-12-04,Estorno Loja X,-40
 2026-12-05,Linha sem valor,
@@ -64,7 +64,7 @@ describe('processarExtratoCSV — leitura do arquivo', () => {
     const { transacoes } = await processarExtratoCSV(csv('f.csv', CARTAO), HH);
     expect(transacoes.map(t => [t.descricao, t.valor, t.tipo_transacao])).toEqual([
       ['Uber *Trip', 23, 'despesa'],
-      ['Padaria Pão Quente', 15, 'despesa'],
+      ['Loja Pão Quente', 15, 'despesa'],
       ['Pagamento recebido', 500, 'transferencia'],
       ['Estorno Loja X', 40, 'receita'],
     ]);
@@ -147,10 +147,12 @@ describe('processarExtratoCSV — classificação de categoria', () => {
 
   it('com Gemini: manda só o que não tem regra e aplica as categorias na ordem', async () => {
     vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
-    gemini.resposta = '```json\n["padaria","transferencia","Compras Online"]\n```';
+    // "Pagamento recebido" (pagamento da fatura) já é transferência: não vai para a IA.
+    gemini.resposta = '```json\n["padaria","Compras Online"]\n```';
     const { transacoes } = await processarExtratoCSV(csv('f.csv', CARTAO), HH);
     expect(gemini.prompts).toHaveLength(1);
     expect(gemini.prompts[0]).not.toContain('Uber');
+    expect(gemini.prompts[0]).not.toContain('Pagamento recebido');
     expect(transacoes.map(t => t.categoria)).toEqual([
       '🚗 Transporte/Combustível', '🥖 Padaria', '🔄 Transferência', '📦 Compras Online',
     ]);
@@ -159,9 +161,9 @@ describe('processarExtratoCSV — classificação de categoria', () => {
 
   it('Gemini respondendo categoria inventada cai em Outros', async () => {
     vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
-    gemini.resposta = '["xpto","???","outros"]';
+    gemini.resposta = '["xpto","???"]';
     const { transacoes } = await processarExtratoCSV(csv('f.csv', CARTAO), HH);
-    expect(transacoes.slice(1).map(t => t.categoria)).toEqual(['✨ Outros', '✨ Outros', '✨ Outros']);
+    expect(transacoes.slice(1).map(t => t.categoria)).toEqual(['✨ Outros', '🔄 Transferência', '✨ Outros']);
   });
 
   it('Gemini devolvendo texto que não é JSON não quebra a importação', async () => {
@@ -176,9 +178,10 @@ describe('processarExtratoCSV — classificação de categoria', () => {
   it('Gemini fora do ar: avisa o erro e segue com Outros', async () => {
     vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    gemini.erro = 'quota exceeded';
+    gemini.erro = 'servidor indisponível';
     const { transacoes } = await processarExtratoCSV(csv('f.csv', CARTAO), HH);
-    expect(window.alert).toHaveBeenCalledWith('Erro na IA: quota exceeded');
+    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('A IA que sugere as categorias falhou (servidor indisponível)'));
+    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('O extrato foi lido normalmente'));
     expect(transacoes).toHaveLength(4);
   });
 });
@@ -307,11 +310,11 @@ describe('vários arquivos de uma vez', () => {
     expect(gemini.prompts).toHaveLength(1);
   });
 
-  it('IA em blocos de 80 transações', async () => {
+  it('IA em blocos de 150 descrições diferentes', async () => {
     vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
     const linhas = Array.from({ length: 170 }, (_, i) => `2026-11-01,Loja ${i},${i + 1}`).join('\n');
     await processarExtratoCSV(csv('f.csv', `date,title,amount\n${linhas}\n`), HH);
-    expect(gemini.prompts).toHaveLength(3);
+    expect(gemini.prompts).toHaveLength(2);
   });
 
   const t = (h) => ({ household_id: HH, descricao: `D${h}`, categoria: 'x', valor: 1, vencimento: '2026-11-01', hash_dedup: `h${h}`, selected: true, justificativa: 'x', duplicada: false, arquivo: 'a.csv' });
@@ -575,5 +578,58 @@ describe('extrato de conta x fatura de cartão na hora de gravar', () => {
     pdf.paginas = paginasNubankExemplo();
     const r = await processarExtratoCSV(csv('Nubank Extrato.pdf', '%PDF'), HH, null, 'Individual', 'cartao-1');
     r.transacoes.forEach(t => expect(t).toMatchObject({ status: 'paga', cartao_id: null }));
+  });
+});
+
+describe('IA das categorias gastando o mínimo do limite grátis', () => {
+  const COTA = '[GoogleGenerativeAI Error]: Error fetching ... [429 ] You exceeded your current quota, please check your plan and billing details.';
+  const CONTA_ITAU = `Data,Valor,Identificador,Descrição
+01/11/2026,-30,a,PIX ENVIADO LOJA ALFA
+02/11/2026,-30,b,PIX ENVIADO LOJA ALFA
+03/11/2026,-12,c,PIX ENVIADO LOJA ALFA
+04/11/2026,8.5,d,REND PAGO APLIC AUT MAIS
+05/11/2026,-60,e,IFOOD *RESTAURANTE
+06/11/2026,-25,f,DROGASIL 123
+07/11/2026,-90,g,COMERCIO BETA
+`;
+
+  it('palavras óbvias (rendimento, iFood, farmácia) não vão para a IA; descrição repetida vai uma vez só', async () => {
+    vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
+    gemini.resposta = '["outros","supermercado"]';
+    const { transacoes } = await processarExtratoCSV(csv('itau.csv', CONTA_ITAU), HH);
+    expect(gemini.prompts).toHaveLength(1);
+    const perguntadas = gemini.prompts[0].split('Transações:')[1].trim().split('\n');
+    expect(perguntadas).toEqual(['- PIX ENVIADO LOJA ALFA', '- COMERCIO BETA']);
+    expect(transacoes.map(t => t.categoria)).toEqual([
+      '✨ Outros', '✨ Outros', '✨ Outros', '📈 Rendimentos / Investimentos',
+      '🍽️ Restaurantes', '💊 Farmácia', '🛒 Supermercado',
+    ]);
+  });
+
+  it('limite grátis do Gemini (429): explica em português, não chama de erro de leitura e mantém os lançamentos', async () => {
+    vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    gemini.erro = COTA;
+    const { transacoes } = await processarExtratoCSV(csv('itau.csv', CONTA_ITAU), HH);
+    expect(transacoes).toHaveLength(7);
+    expect(window.alert).toHaveBeenCalledTimes(1);
+    const msg = window.alert.mock.calls[0][0];
+    expect(msg).toContain('limite gratuito do Gemini');
+    expect(msg).toContain('O extrato foi lido normalmente');
+    expect(msg).not.toContain('429');
+    // o que dá para classificar sem IA continua classificado
+    expect(transacoes[4].categoria).toBe('🍽️ Restaurantes');
+  });
+
+  it('vários arquivos: depois do limite, não tenta a IA de novo nos próximos e avisa uma vez', async () => {
+    vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    gemini.erro = COTA;
+    const outro = CONTA_ITAU.replace(/2026-?11|\/11\/2026/g, '/12/2026');
+    const r = await processarVariosExtratos([csv('a.csv', CONTA_ITAU), csv('b.csv', outro)], HH);
+    expect(gemini.prompts).toHaveLength(1);
+    expect(r.avisos).toHaveLength(1);
+    expect(r.arquivos.every(a => a.ok)).toBe(true);
+    expect(r.transacoes).toHaveLength(14);
   });
 });
