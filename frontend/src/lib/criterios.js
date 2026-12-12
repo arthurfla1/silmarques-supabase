@@ -200,3 +200,55 @@ export function pegaPelaRegra(contas, palavra) {
   if (textoComparavel(palavra).length < 3) return [];
   return contas.filter(c => regraBate(palavra, c.descricao));
 }
+
+// ── Período (filtro de data do histórico) ───────────────────────────────────
+export const PERIODOS_RAPIDOS = [
+  { k: 'mes', l: 'Este mês' },
+  { k: 'mes_anterior', l: 'Mês passado' },
+  { k: '30d', l: 'Últimos 30 dias' },
+  { k: '3m', l: 'Últimos 3 meses' },
+  { k: 'ano', l: 'Este ano' },
+  { k: 'todos', l: 'Todo o período' },
+  { k: 'custom', l: 'Escolher datas…' },
+];
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+export const nomeDoMes = (aaaamm) => `${MESES[Number(aaaamm.slice(5, 7)) - 1]}/${aaaamm.slice(0, 4)}`;
+
+/** Período escolhido -> { inicio, fim } em AAAA-MM-DD (fim incluso; null = sem limite). */
+export function intervaloDoPeriodo(periodo, datas = {}, hoje = new Date()) {
+  const a = hoje.getFullYear(), m = hoje.getMonth();
+  if (periodo === 'todos') return { inicio: null, fim: null };
+  if (periodo === 'custom') return { inicio: datas.inicio || null, fim: datas.fim || null };
+  if (periodo === 'mes_anterior') return { inicio: iso(new Date(a, m - 1, 1)), fim: iso(new Date(a, m, 0)) };
+  if (periodo === '30d') return { inicio: iso(new Date(a, m, hoje.getDate() - 29)), fim: iso(hoje) };
+  if (periodo === '3m') return { inicio: iso(new Date(a, m - 2, 1)), fim: iso(new Date(a, m + 1, 0)) };
+  if (periodo === 'ano') return { inicio: `${a}-01-01`, fim: `${a}-12-31` };
+  if (periodo?.startsWith('m:')) {
+    const [ya, mm] = periodo.slice(2).split('-').map(Number);
+    return { inicio: iso(new Date(ya, mm - 1, 1)), fim: iso(new Date(ya, mm, 0)) };
+  }
+  return { inicio: iso(new Date(a, m, 1)), fim: iso(new Date(a, m + 1, 0)) }; // 'mes'
+}
+
+export function filtrarPorPeriodo(contas, { inicio, fim }) {
+  if (!inicio && !fim) return contas;
+  return contas.filter(c => {
+    if (!c.vencimento) return true;
+    const d = String(c.vencimento).slice(0, 10);
+    return (!inicio || d >= inicio) && (!fim || d <= fim);
+  });
+}
+
+/** Meses (AAAA-MM) com lançamentos, do mais novo para o mais antigo. */
+export const mesesComLancamentos = (contas) =>
+  [...new Set(contas.filter(c => c.vencimento).map(c => String(c.vencimento).slice(0, 7)))].sort().reverse();
+
+/** "01/12/2026 a 31/12/2026", "a partir de 01/12/2026", "todo o período". */
+export function rotuloDoIntervalo({ inicio, fim }) {
+  const br = (d) => d.split('-').reverse().join('/');
+  if (inicio && fim) return `${br(inicio)} a ${br(fim)}`;
+  if (inicio) return `a partir de ${br(inicio)}`;
+  if (fim) return `até ${br(fim)}`;
+  return 'todo o período';
+}
