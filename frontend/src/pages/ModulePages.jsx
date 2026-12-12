@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon, TrendingUp, TrendingDown } from 'lucide-react';
 import { contasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
 import { supabase } from '../lib/supabase';
 import { processarVariosExtratos, salvarTransacoesImportadas } from '../lib/importer';
@@ -12,7 +12,7 @@ import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/Cartao
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
 import { generateVehicleReport, generateOSReport } from '../lib/pdfGenerator';
-import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
+import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, TRANSFERENCIA_CATEGORIAS, situacaoDe, acaoDeMarcar, totaisPorNatureza, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, LineChart, Line } from 'recharts';
 
 const COLORS = ['#D32F2F','#1565C0','#2E7D32','#B8740A','#6A4C93','#00897B'];
@@ -47,12 +47,32 @@ function useCRUD(api) {
 }
 
 // ── CONTAS ─────────────────────────────────────────────────────────────────
-const statusOf = (c) => {
-  if (c.status === 'paga') return 'paga';
-  const d = daysUntil(c.vencimento);
-  return d < 0 ? 'vencida' : d <= 3 ? 'proxima' : 'pendente';
-};
-const STATUS_INFO = { paga:{l:'Paga',t:'green'}, vencida:{l:'Vencida',t:'red'}, proxima:{l:'Próx. vencimento',t:'amber'}, pendente:{l:'Pendente',t:'neutral'} };
+function TotalNatureza({ icon:Icon, titulo, valor, detalhe, tom='neutral' }) {
+  const cor = { neutral:'var(--sm-text)', green:'var(--sm-green)', red:'var(--sm-red)', amber:'var(--sm-amber)' }[tom];
+  return (
+    <div style={{ background:'var(--sm-bg)', borderRadius:12, padding:'12px 14px' }}>
+      <div style={{ display:'flex', alignItems:'center', gap:6, color:'var(--sm-text-soft)', fontSize:12, fontWeight:600, marginBottom:6 }}><Icon size={14}/> {titulo}</div>
+      <div style={{ fontSize:19, fontWeight:700, color:cor, fontFamily:'Outfit' }}>{fmtMoney(valor)}</div>
+      <div style={{ fontSize:11.5, color:'var(--sm-text-faint)', marginTop:3 }}>{detalhe}</div>
+    </div>
+  );
+}
+
+// Filtros da lista: por natureza (despesa/receita/reserva/entre contas) e por situação.
+const FILTROS_CONTAS = [
+  { k: 'todas', l: 'Todas' }, { k: 'revisao', l: '⚠️ Revisar' },
+  { k: 'despesa', l: 'Despesas' }, { k: 'receita', l: 'Receitas' },
+  { k: 'reserva', l: '🐷 Reservas' }, { k: 'movimentacao', l: '↔ Entre contas' },
+  { k: 'aberto', l: 'Em aberto' }, { k: 'atrasado', l: 'Atrasadas' },
+];
+export function passaNoFiltro(c, filtro) {
+  if (filtro === 'todas') return true;
+  if (filtro === 'revisao') return c.categoria_confirmada === false;
+  const s = situacaoDe(c);
+  if (filtro === 'aberto') return !s.feito && (s.natureza === 'despesa' || s.natureza === 'receita');
+  if (filtro === 'atrasado') return s.alerta;
+  return s.natureza === filtro;
+}
 
 export function ContasPage() {
   const { data:contas, setData:setContas, loading, error, reload, saving, actionError, save, remove } = useCRUD(contasApi);
@@ -113,17 +133,15 @@ export function ContasPage() {
 
   const lista = [...contasFiltradasPorPeriodo].filter(c => {
     if (busca && !c.descricao.toLowerCase().includes(busca.toLowerCase())) return false;
-    if (filtro === 'revisao') return c.categoria_confirmada === false;
-    return filtro === 'todas' || statusOf(c) === filtro;
+    return passaNoFiltro(c, filtro);
   }).sort((a,b) => new Date(a.vencimento)-new Date(b.vencimento));
 
-  const total = contasFiltradasPorPeriodo.reduce((s,c)=>s+Number(c.valor),0);
-  const pago = contasFiltradasPorPeriodo.filter(c=>c.status==='paga').reduce((s,c)=>s+Number(c.valor),0);
-  const pendente = contasFiltradasPorPeriodo.filter(c=>c.status!=='paga').reduce((s,c)=>s+Number(c.valor),0);
-  const vencido = contasFiltradasPorPeriodo.filter(c=>c.status!=='paga'&&daysUntil(c.vencimento)<0).reduce((s,c)=>s+Number(c.valor),0);
+  // Cada natureza com seu total: receita (recebido/a receber), despesa (pago/a pagar/vencido).
+  // Cofrinho e transferência entre contas aparecem à parte e não entram no saldo.
+  const tot = totaisPorNatureza(contasFiltradasPorPeriodo);
 
   const porCatObj = {};
-  contasFiltradasPorPeriodo.forEach(c => {
+  contasFiltradasPorPeriodo.filter(c => situacaoDe(c).natureza === 'despesa').forEach(c => {
     porCatObj[c.categoria] = (porCatObj[c.categoria] || 0) + Number(c.valor);
   });
   const porCat = Object.keys(porCatObj).map(cat => ({ categoria: cat, valor: porCatObj[cat] })).filter(c => c.valor > 0).sort((a,b) => b.valor - a.valor);
@@ -138,7 +156,6 @@ export function ContasPage() {
     if (ok) setModal(null);
   };
 
-  const labelTotal = periodo === 'mes' ? 'Total do mês' : periodo === 'trimestre' ? 'Total do trimestre' : periodo === 'ano' ? 'Total do ano' : periodo === 'todos' ? 'Total de todas as contas' : 'Total do período';
 
   return (
     <div className="fadein">
@@ -255,12 +272,24 @@ export function ContasPage() {
       {activeTab === 'contas' && (
         <>
 
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))', gap:12, marginBottom:16 }}>
-        <Metric icon={DollarSign} label={labelTotal} value={fmtMoney(total)}/>
-        <Metric icon={CheckCircle2} label="Pago" value={fmtMoney(pago)} tone="green"/>
-        <Metric icon={Clock} label="Pendente" value={fmtMoney(pendente)} tone="amber"/>
-        <Metric icon={AlertTriangle} label="Vencido" value={fmtMoney(vencido)} tone="red"/>
+      <div data-testid="totais-contas" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))', gap:12, marginBottom:10 }}>
+        <TotalNatureza icon={TrendingUp} titulo="Receitas" valor={tot.receitas} tom="green"
+          detalhe={`Recebido ${fmtMoney(tot.recebido)} · A receber ${fmtMoney(tot.aReceber)}`}/>
+        <TotalNatureza icon={TrendingDown} titulo="Despesas" valor={tot.despesas}
+          detalhe={`Pago ${fmtMoney(tot.pago)} · A pagar ${fmtMoney(tot.aPagar)}`}/>
+        <TotalNatureza icon={AlertTriangle} titulo="Contas vencidas" valor={tot.vencido} tom={tot.vencido > 0 ? 'red' : 'neutral'}
+          detalhe={tot.vencido > 0 ? 'Despesas não pagas com vencimento passado' : 'Nenhuma conta vencida'}/>
+        <TotalNatureza icon={DollarSign} titulo="Saldo do período" valor={tot.saldo} tom={tot.saldo >= 0 ? 'green' : 'red'}
+          detalhe="Receitas − despesas"/>
       </div>
+      {(tot.guardado > 0 || tot.resgatado > 0 || tot.movimentado > 0) && (
+        <div data-testid="fora-do-saldo" style={{ display:'flex', gap:18, flexWrap:'wrap', fontSize:12.5, color:'var(--sm-text-soft)', marginBottom:16, padding:'8px 12px', border:'1px dashed var(--sm-border)', borderRadius:10 }}>
+          <span style={{ fontWeight:600 }}>Fora do saldo:</span>
+          <span>🐷 Guardado {fmtMoney(tot.guardado)}</span>
+          <span>🐷 Resgatado {fmtMoney(tot.resgatado)}</span>
+          <span>↔ Entre contas / fatura {fmtMoney(tot.movimentado)}</span>
+        </div>
+      )}
       {porCat.length>0 && (
         <Card style={{ marginBottom:16 }}>
           <div style={{ fontWeight:600, fontSize:14, marginBottom:12 }}>Gastos por categoria</div>
@@ -277,32 +306,33 @@ export function ContasPage() {
           <Search size={16} style={{ position:'absolute', left:12, top:12, color:'var(--sm-text-faint)' }}/>
           <Input placeholder="Buscar conta..." value={busca} onChange={e=>setBusca(e.target.value)} style={{ paddingLeft:36 }}/>
         </div>
-        {['todas','revisao','vencida','proxima','pendente','paga'].map(f=>(
-          <button key={f} onClick={()=>setFiltro(f)} style={{ padding:'8px 14px', borderRadius:999, fontSize:13, fontWeight:600, border:'1px solid var(--sm-border)', background:filtro===f?'var(--sm-red)':'transparent', color:filtro===f?'#fff':'var(--sm-text-soft)', cursor:'pointer' }}>{f==='todas'?'Todas':f==='revisao'?'⚠️ Revisar':STATUS_INFO[f].l}</button>
+        {FILTROS_CONTAS.map(({ k, l })=>(
+          <button key={k} onClick={()=>setFiltro(k)} style={{ padding:'8px 14px', borderRadius:999, fontSize:13, fontWeight:600, border:'1px solid var(--sm-border)', background:filtro===k?'var(--sm-red)':'transparent', color:filtro===k?'#fff':'var(--sm-text-soft)', cursor:'pointer' }}>{l}</button>
         ))}
       </div>
       {lista.length===0 ? <EmptyState icon={Receipt} title="Nenhuma conta encontrada"/> : (
         <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
           {lista.map(c=>{
-            const st=statusOf(c);
+            const st=situacaoDe(c);
+            const riscar = st.natureza === 'despesa' && st.feito; // só conta paga fica riscada
             const isIndividual = c.visibilidade === 'Individual';
             return (
               <Card key={c.id} style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-                <button onClick={()=>togglePaga(c)} style={{ background:'transparent', border:'none', color:c.status==='paga'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
+                <button onClick={()=>togglePaga(c)} title={acaoDeMarcar(c)} aria-label={acaoDeMarcar(c)} style={{ background:'transparent', border:'none', color:c.status==='paga'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
                   {c.status==='paga'?<CheckCircle2 size={24}/>:<Circle size={24}/>}
                 </button>
                 <div style={{ flex:'1 1 180px', minWidth:0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <div style={{ fontWeight:600, fontSize:14.5, textDecoration:c.status==='paga'?'line-through':'none', color:c.status==='paga'?'var(--sm-text-faint)':'var(--sm-text)' }}>{c.descricao}</div>
+                    <div style={{ fontWeight:600, fontSize:14.5, textDecoration:riscar?'line-through':'none', color:riscar?'var(--sm-text-faint)':'var(--sm-text)' }}>{c.descricao}</div>
                     {isIndividual && <Badge tone="neutral" style={{ fontSize: 10 }}>Individual</Badge>}
                     {c.categoria_confirmada === false && <Badge tone="amber" style={{ fontSize: 10 }}>⚠️ IA Sugeriu</Badge>}
                   </div>
                   <div style={{ fontSize:12.5, color:'var(--sm-text-soft)', marginTop:2 }}>{c.categoria} · {c.forma||'—'} · {c.responsavel||'—'}</div>
                 </div>
-                <Badge tone={STATUS_INFO[st].t}>{STATUS_INFO[st].l}</Badge>
+                <Badge tone={st.tom}>{st.rotulo}</Badge>
                 <div style={{ textAlign:'right', minWidth:90 }}>
-                  <div style={{ fontWeight:700, fontFamily:'Outfit', fontSize:15, color: c.tipo_transacao === 'receita' ? 'var(--sm-green)' : c.tipo_transacao === 'transferencia' ? 'var(--sm-text-soft)' : 'var(--sm-text)' }}>
-                    {c.tipo_transacao === 'receita' ? '+ ' : c.tipo_transacao === 'despesa' ? '- ' : ''}{fmtMoney(c.valor)}
+                  <div style={{ fontWeight:700, fontFamily:'Outfit', fontSize:15, color: st.natureza === 'receita' ? 'var(--sm-green)' : st.natureza === 'reserva' ? 'var(--sm-blue)' : st.natureza === 'movimentacao' ? 'var(--sm-text-soft)' : 'var(--sm-text)' }}>
+                    {{ receita: '+ ', despesa: '− ', reserva: '🐷 ', movimentacao: '↔ ' }[st.natureza]}{fmtMoney(c.valor)}
                   </div>
                   <div style={{ fontSize:12, color:'var(--sm-text-soft)' }}>{fmtDate(c.vencimento)}</div>
                 </div>
@@ -1288,12 +1318,12 @@ function ContaForm({ conta, cartoes, familia, saving, onSave, onClose }) {
 
       <Field label="Descrição"><Input required value={form.descricao} onChange={e => set('descricao', e.target.value)} placeholder={form.tipo_transacao === 'receita' ? 'Ex: Salário do mês' : 'Ex: Conta de luz'} /></Field>
       <div className="grid-2">
-        <Field label="Categoria"><SelectWithCustom options={form.tipo_transacao === 'receita' ? RECEITA_CATEGORIAS : CONTA_CATEGORIAS} value={form.categoria} onChange={val => set('categoria', val)} /></Field>
+        <Field label="Categoria"><SelectWithCustom options={form.tipo_transacao === 'receita' ? RECEITA_CATEGORIAS : form.tipo_transacao === 'transferencia' ? TRANSFERENCIA_CATEGORIAS : CONTA_CATEGORIAS} value={form.categoria} onChange={val => set('categoria', val)} /></Field>
         <Field label="Valor (R$)"><Input required type="number" step="0.01" min="0" value={form.valor} onChange={e => set('valor', e.target.value)} /></Field>
       </div>
       <div className="grid-2">
-        <Field label={form.tipo_transacao === 'receita' ? 'Data de Recebimento' : 'Vencimento'}><Input required type="date" value={form.vencimento} onChange={e => set('vencimento', e.target.value)} /></Field>
-        <Field label={form.tipo_transacao === 'receita' ? 'Forma de Recebimento' : 'Forma de Pagamento'}>
+        <Field label={form.tipo_transacao === 'receita' ? 'Data de Recebimento' : form.tipo_transacao === 'transferencia' ? 'Data' : 'Vencimento'}><Input required type="date" value={form.vencimento} onChange={e => set('vencimento', e.target.value)} /></Field>
+        <Field label={form.tipo_transacao === 'receita' ? 'Forma de Recebimento' : form.tipo_transacao === 'transferencia' ? 'Forma' : 'Forma de Pagamento'}>
           <Select value={form.forma} onChange={e => { set('forma', e.target.value); if (e.target.value !== 'Cartão') set('cartao_id', ''); }}>
             {['Boleto', 'Débito automático', 'Cartão', 'Pix', 'Dinheiro', 'Transferência Bancária'].map(f => <option key={f}>{f}</option>)}
           </Select>
@@ -1314,7 +1344,7 @@ function ContaForm({ conta, cartoes, familia, saving, onSave, onClose }) {
         <Field label="Visibilidade"><Select value={form.visibilidade} onChange={e => set('visibilidade', e.target.value)}>{VISIBILIDADE_OPCOES.map(v => <option key={v}>{v}</option>)}</Select></Field>
       </div>
       
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={form.status === 'paga'} onChange={e => set('status', e.target.checked ? 'paga' : 'pendente')} /> {form.tipo_transacao === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'}</label>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}><input type="checkbox" checked={form.status === 'paga'} onChange={e => set('status', e.target.checked ? 'paga' : 'pendente')} /> {form.tipo_transacao === 'receita' ? 'Já recebida' : form.tipo_transacao === 'transferencia' ? 'Já realizada' : 'Já paga'}</label>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
         <Btn variant="secondary" onClick={onClose}>Cancelar</Btn>
         <Btn type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</Btn>

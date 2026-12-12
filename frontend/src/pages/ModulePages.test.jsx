@@ -46,6 +46,35 @@ describe('Contas', () => {
     ['Conta de Luz', 'Internet Fibra', 'Supermercado do Mês'].forEach(d => expect(screen.getAllByText(d).length).toBeGreaterThan(0));
   });
 
+  it('histórico usa a palavra certa para cada natureza e separa os totais', async () => {
+    sb().db.contas.push(
+      { id: 'c-cof', household_id: HH, descricao: 'SAÍDA - APLICACAO COFRINHOS', categoria: '🐷 Guardado no Cofrinho', valor: 500, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+      { id: 'c-tr', household_id: HH, descricao: 'PIX para minha outra conta', categoria: '🔄 Transferência', valor: 700, vencimento: dia(0), status: 'paga', visibilidade: 'Geral', tipo_transacao: 'transferencia' },
+    );
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: 'Histórico de Contas' }));
+    const linha = (d) => screen.getByText(d).closest('.card, [class*="card"], div[style*="flex-wrap"]') || screen.getByText(d).parentElement.parentElement.parentElement;
+    expect(linha('Salário Arthur').textContent).toContain('Recebida');
+    expect(linha('Salário Arthur').textContent).not.toMatch(/\bPaga\b/);
+    expect(screen.getByText('Salário Arthur').style.textDecoration).toBe('none'); // receita não fica riscada
+    expect(linha('SAÍDA - APLICACAO COFRINHOS').textContent).toContain('Guardado');
+    expect(linha('PIX para minha outra conta').textContent).toContain('Realizada');
+    expect(linha('Conta de Luz').textContent).toContain('Vencida');
+    const tot = screen.getByTestId('totais-contas').textContent.replace(/\s+/g, ' ');
+    expect(tot).toContain('ReceitasR$ 3.000,00');
+    expect(tot).not.toContain('R$ 4.370,50'); // nada de somar salário + contas + cofrinho num "total"
+    const fora = screen.getByTestId('fora-do-saldo').textContent.replace(/\s+/g, ' ');
+    expect(fora).toContain('Guardado R$ 500,00');
+    expect(fora).toContain('Entre contas / fatura R$ 700,00');
+    // filtro por natureza
+    await app.user.click(screen.getByRole('button', { name: 'Receitas' }));
+    expect(screen.queryByText('Conta de Luz')).toBeNull();
+    expect(screen.getByText('Salário Arthur')).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: '🐷 Reservas' }));
+    expect(screen.getByText('SAÍDA - APLICACAO COFRINHOS')).toBeInTheDocument();
+    expect(screen.queryByText('Salário Arthur')).toBeNull();
+  });
+
   it('Nova conta grava no banco com a residência certa', async () => {
     app = await renderApp('/contas');
     await app.user.click(screen.getByRole('button', { name: 'Nova conta' }));

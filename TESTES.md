@@ -66,3 +66,9 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 ### Cofrinho / caixinha
 - `movimentoCofrinho` (extratos.js): aplicação/guardado = "🐷 Guardado no Cofrinho", resgate = "🐷 Resgate do Cofrinho"; rendimento e "resgate de limite adicional" não contam.
 - Continuam como transferência (fora de receitas e despesas); o dashboard mostra guardado, resgatado e o que ficou no período.
+
+### Natureza financeira (naturezaFinanceira.test.js)
+- despesa: Paga / A pagar / Vence em breve / Vencida · receita: Recebida / A receber / Atrasada
+- reserva (cofrinho): Guardado / Resgatado / Programado · entre contas: Realizada / Agendada
+- Totais: receitas, despesas, vencidas e saldo; cofrinho e transferência ficam "fora do saldo".
+- O banco continua com status 'paga' (já aconteceu) / 'pendente'; só a tela muda a palavra.
