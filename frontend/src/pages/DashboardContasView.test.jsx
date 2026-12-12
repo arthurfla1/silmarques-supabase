@@ -138,3 +138,28 @@ describe('cofrinhos no dashboard', () => {
     expect(screen.queryByTestId('resumo-cofrinho')).toBeNull();
   });
 });
+
+describe('KPIs do dashboard de contas', () => {
+  const G = '🐷 Guardado no Cofrinho';
+  const lanc = [
+    conta({ vencimento: '2021-03-05', valor: 2000, tipo_transacao: 'receita', categoria: '💰 Salário' }),
+    conta({ vencimento: '2021-03-06', valor: 500, tipo_transacao: 'receita', categoria: '🚀 Renda Extra / Freelance', status: 'pendente' }),
+    conta({ vencimento: '2021-03-07', valor: 600 }),
+    conta({ vencimento: '2021-03-08', valor: 100, status: 'pendente' }),           // a pagar, já vencida
+    conta({ vencimento: '2021-03-09', valor: 400, tipo_transacao: 'transferencia', categoria: G }),
+    conta({ vencimento: '2021-02-05', valor: 1000, tipo_transacao: 'receita', categoria: '💰 Salário' }),
+    conta({ vencimento: '2021-02-07', valor: 1400 }),
+  ];
+  it('receitas com recebido/a receber, variação vs mês anterior, % guardado e vencido', () => {
+    render(<DashboardContasView contas={lanc} allContas={lanc} cartoes={[]} investimentos={[]} allInvestimentos={[]} />);
+    const k = screen.getByTestId('kpis-contas').textContent.replace(/\s+/g, ' ');
+    expect(k).toContain('ReceitasR$ 2.500,00');
+    expect(k).toContain('Recebido R$ 2.000,00 · A receber R$ 500,00');
+    expect(k).toContain('▲ 150% vs período anterior');      // receitas 1000 -> 2500
+    expect(k).toContain('Despesas TotaisR$ 700,00');
+    expect(k).toContain('▼ 50% vs período anterior');       // despesas 1400 -> 700
+    expect(k).toContain('Guardou 20% do que recebeu');      // 400 de 2000 recebidos
+    expect(k).toContain('A pagarR$ 100,00');
+    expect(k).toContain('Vencido: R$ 100,00');
+  });
+});

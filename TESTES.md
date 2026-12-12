@@ -72,3 +72,21 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 - reserva (cofrinho): Guardado / Resgatado / Programado · entre contas: Realizada / Agendada
 - Totais: receitas, despesas, vencidas e saldo; cofrinho e transferência ficam "fora do saldo".
 - O banco continua com status 'paga' (já aconteceu) / 'pendente'; só a tela muda a palavra.
+
+### Histórico: busca, filtros, agrupar e edição em lote (criterios.test.js, ModulePages.test.jsx)
+- Busca por texto, categoria, banco e valor ("35,50", "1.287,91"); filtros de situação, categoria, forma, banco, origem, valor e "IA sugeriu".
+- Agrupar parecidos (descrição sem números, ou só o começo, ex. "PAGAMENTO DE PIX QR CODE"); selecionar o grupo e mudar natureza/categoria de todos.
+- Edição rápida na linha; "Lembrar para as próximas importações" cria regra (texto sem acento/pontuação) com natureza; aplicar nos outros que batem.
+- Regras com natureza (migration 018) mudam o tipo na importação; a regra mais específica ganha. Lançamento importado guarda o banco.
+
+### Cartões
+- Pagamentos da fatura achados no extrato da conta (nome do banco + pagamento, ou "Pagamento de fatura" no extrato do mesmo banco); média e último pagamento.
+- Sem fatura importada: aviso + "Importar fatura deste cartão" (abre a importação com o cartão escolhido).
+
+### Caixinhas dos extratos (caixinhas.test.js)
+- Por banco: guardado, resgatado, rendimentos, líquido e mês a mês; criar/atualizar caixinha ligada ao extrato (investimentos.banco_extrato).
+- Cofrinho programado (pendente) não conta como guardado.
+
+### KPIs
+- Dashboard de contas: recebido/a receber, variação vs período anterior, % guardado do que recebeu, a pagar e vencido.
+- Início: só despesa gera alerta de conta vencida; KPIs de recebido, saldo e cofrinho.

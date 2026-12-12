@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Edit2, Trash2, Wifi } from 'lucide-react';
-import { fmtMoney, CARTOES_BANCOS, valorNaFatura, faturaDoCartao } from '../lib/constants';
+import { fmtMoney, CARTOES_BANCOS, valorNaFatura, faturaDoCartao, naturezaDe } from '../lib/constants';
+import { normalizar } from '../lib/extratos';
 
 // ── Cálculos usados pelo cartão e pelo painel ──────────────────────────────
 // Dias até a próxima vez que cair o dia `dia` do mês (0 = hoje).
@@ -21,6 +22,53 @@ export function diasAteDia(dia, hoje = new Date()) {
 // Melhor dia de compra = dia seguinte ao fechamento.
 export const melhorDiaCompra = (fechamento) => (Number(fechamento) % 31) + 1;
 
+// Como o banco do cartão aparece na descrição do pagamento feito pela conta.
+const NOMES_NO_EXTRATO = {
+  'Nubank': ['nu pagamentos', 'nubank', 'nu financeira'],
+  'Itaú': ['itau unibanco', 'itaucard', 'itau'],
+  'Bradesco': ['bradesco', 'bradescard'],
+  'Banco do Brasil': ['banco do brasil', 'ourocard'],
+  'Caixa': ['caixa economica', 'cef '],
+  'Santander': ['santander'],
+  'Inter': ['banco inter', 'inter&co', 'inter s a'],
+  'C6 Bank': ['banco c6', 'c6 bank', 'c6 s a', 'c6 s.a'],
+  'XP': ['banco xp', 'xp investimentos'],
+  'BTG Pactual': ['btg pactual', 'banco btg'],
+  'PicPay': ['picpay'],
+  'Mercado Pago': ['mercado pago', 'mercadopago'],
+  'PagBank': ['pagbank', 'pagseguro'],
+  'Neon': ['neon pagamentos', 'banco neon'],
+  'Next': ['next '],
+  'Banco Pan': ['banco pan'],
+  'Banco Original': ['banco original'],
+  'Will Bank': ['will bank', 'willbank'],
+  'Porto Bank': ['porto seguro', 'porto bank'],
+  'Sicoob': ['sicoob'], 'Sicredi': ['sicredi'], 'Banrisul': ['banrisul'],
+  'American Express': ['american express', 'amex'],
+};
+const PALAVRA_DE_PAGAMENTO = /pagamento|pagto|pgto|\bpag\b|fatura|boleto|\bpix\b|\bted\b|debito automatico|deb aut/;
+const PAGAMENTO_DE_FATURA_NO_PROPRIO_BANCO = /pagamento (de |da )?fatura|pagto fatura|pgto fatura|pag fatura|fatura (do )?cartao/;
+
+/**
+ * Pagamentos da fatura deste cartão feitos pela CONTA (extrato da conta corrente):
+ *  - descrição com o nome do banco do cartão + palavra de pagamento (ex.: "PIX QR CODE - ITAU UNIBANCO");
+ *  - ou "Pagamento de fatura" num extrato do mesmo banco do cartão (ex.: conta Nubank pagando o cartão Nubank).
+ * Não entram: lançamentos do próprio cartão, receitas e cofrinho.
+ */
+export function pagamentosDaFatura(cartao, contas) {
+  const nomes = NOMES_NO_EXTRATO[cartao.banco] || (cartao.banco && cartao.banco !== 'Outro' ? [normalizar(cartao.banco)] : []);
+  if (!nomes.length) return [];
+  return contas.filter(c => {
+    if (c.cartao_id) return false;
+    const n = naturezaDe(c);
+    if (n === 'receita' || n === 'reserva') return false;
+    const d = ` ${normalizar(c.descricao || '')} `;
+    const citaBanco = nomes.some(nome => d.includes(nome));
+    if (citaBanco && (PALAVRA_DE_PAGAMENTO.test(d) || c.categoria === '💳 Cartões')) return true;
+    return c.banco === cartao.banco && PAGAMENTO_DE_FATURA_NO_PROPRIO_BANCO.test(d);
+  }).sort((a, b) => String(b.vencimento).localeCompare(String(a.vencimento)));
+}
+
 export function resumoCartao(cartao, contas) {
   const doCartao = contas.filter(c => c.cartao_id === cartao.id);
   // Na fatura em aberto: compras (somam) e estornos/créditos (descontam). Pagamento da fatura não entra.
@@ -38,10 +86,24 @@ export function resumoCartao(cartao, contas) {
     porMes[k] = (porMes[k] || 0) + Number(c.valor || 0);
   });
 
+  // Pagamentos achados no extrato da conta: por mês (últimos 12) e a média dos últimos 6.
+  const pagamentos = pagamentosDaFatura(cartao, contas);
+  const pagosPorMes = {};
+  pagamentos.forEach(c => { const k = String(c.vencimento).slice(0, 7); pagosPorMes[k] = (pagosPorMes[k] || 0) + Number(c.valor || 0); });
+  const mesesPagos = Object.entries(pagosPorMes).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12)
+    .map(([m, v]) => [m, Math.round(v * 100) / 100]);
+  const ultimos6 = mesesPagos.slice(0, 6);
+  const mediaPaga = ultimos6.length ? Math.round((ultimos6.reduce((s, [, v]) => s + v, 0) / ultimos6.length) * 100) / 100 : 0;
+
   return {
     pendentes,
     fatura,
     limite,
+    pagamentos,
+    mesesPagos,
+    mediaPaga,
+    ultimoPagamento: pagamentos[0] || null,
+    temFaturaImportada: doCartao.length > 0,
     disponivel: Math.max(0, limite - fatura),
     pctUsado: limite ? Math.min(100, Math.round((fatura / limite) * 100)) : 0,
     categorias: Object.entries(porCategoria).sort((a, b) => b[1] - a[1]),
@@ -220,7 +282,7 @@ const metrica = { background: 'var(--sm-bg)', border: '1px solid var(--sm-border
 const subtitulo = { fontSize: 13, color: 'var(--sm-text-soft)', margin: '0 0 6px', fontWeight: 600 };
 const linha = { display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '8px 0', borderTop: '1px solid var(--sm-border)', color: 'var(--sm-text)' };
 
-export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcluir, onFechar }) {
+export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcluir, onFechar, onImportarFatura }) {
   const { banco } = aparencia(cartao);
   const r = resumo;
   const maiorCat = r.categorias[0]?.[1] || 1;
@@ -244,7 +306,19 @@ export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcl
         <div style={metrica}><div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Limite usado</div><div style={{ fontSize: 20, fontWeight: 700, color: r.pctUsado > 75 ? 'var(--sm-red)' : 'inherit' }}>{r.pctUsado}%</div></div>
         <div style={metrica}><div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Fecha em</div><div style={{ fontSize: 20, fontWeight: 700 }}>{diasAteDia(cartao.dia_fechamento) === 0 ? 'hoje' : `${diasAteDia(cartao.dia_fechamento)} dias`}</div></div>
         <div style={metrica}><div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Vence em</div><div style={{ fontSize: 20, fontWeight: 700 }}>{diasAteDia(cartao.dia_vencimento) === 0 ? 'hoje' : `${diasAteDia(cartao.dia_vencimento)} dias`}</div></div>
+        {r.mediaPaga > 0 && <div style={metrica}><div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Média paga por mês</div><div style={{ fontSize: 20, fontWeight: 700 }}>{fmtMoney(r.mediaPaga)}</div><div style={{ fontSize: 11, color: 'var(--sm-text-faint)' }}>últimos {Math.min(6, r.mesesPagos.length)} meses</div></div>}
+        {r.ultimoPagamento && <div style={metrica}><div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Último pagamento</div><div style={{ fontSize: 20, fontWeight: 700 }}>{fmtMoney(r.ultimoPagamento.valor)}</div><div style={{ fontSize: 11, color: 'var(--sm-text-faint)' }}>{String(r.ultimoPagamento.vencimento || '').split('-').reverse().join('/')}</div></div>}
       </div>
+
+      {!r.temFaturaImportada && (
+        <div data-testid="sem-fatura" style={{ display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', background: 'var(--sm-bg)', border: '1px dashed var(--sm-border)', borderRadius: 12, padding: '12px 14px', marginBottom: 16, fontSize: 13, color: 'var(--sm-text-soft)' }}>
+          <span style={{ flex: '1 1 260px' }}>
+            Nenhuma fatura deste cartão foi importada ainda. As compras, as categorias e a fatura em aberto aparecem aqui quando você importa a <strong style={{ color: 'var(--sm-text)' }}>fatura do cartão</strong> (CSV, OFX ou PDF).
+            {r.pagamentos.length > 0 ? ' Por enquanto, mostramos os pagamentos achados no extrato da conta.' : ''}
+          </span>
+          {onImportarFatura && <button type="button" onClick={onImportarFatura} style={{ background: 'var(--sm-red)', color: '#fff', border: 'none', borderRadius: 10, padding: '8px 14px', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>Importar fatura deste cartão</button>}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 24 }}>
         <div>
@@ -273,10 +347,16 @@ export function CartaoDetalhes({ cartao, resumo, onPagarFatura, onEditar, onExcl
             ))}
           <p style={{ ...subtitulo, marginTop: 16 }}>Faturas anteriores</p>
           {r.anteriores.length === 0
-            ? <div style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>Nenhuma fatura paga ainda.</div>
+            ? <div style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>{r.temFaturaImportada ? 'Nenhuma fatura paga ainda.' : 'Aparece depois de importar faturas.'}</div>
             : r.anteriores.map(([mes, v]) => (
               <div key={mes} style={linha}><span>{nomeMes(mes)}</span><span>{fmtMoney(v)}</span></div>
             ))}
+          <p style={{ ...subtitulo, marginTop: 16 }}>Pagamentos pela conta</p>
+          {r.mesesPagos.length === 0
+            ? <div style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>Nenhum pagamento deste cartão achado nos extratos da conta.</div>
+            : <div data-testid="pagamentos-conta">{r.mesesPagos.map(([mes, v]) => (
+              <div key={mes} style={linha}><span>{nomeMes(mes)}</span><span>{fmtMoney(v)}</span></div>
+            ))}</div>}
         </div>
       </div>
     </section>

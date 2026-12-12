@@ -235,6 +235,7 @@ export const CATEGORIA_COFRINHO_RESGATE = '🐷 Resgate do Cofrinho';
 export function resumoCofrinho(contas) {
   let guardado = 0, resgatado = 0, qtd = 0;
   for (const c of contas) {
+    if (c.status === 'pendente') continue; // programado ainda não conta
     if (c.categoria === CATEGORIA_COFRINHO_GUARDADO) { guardado += Number(c.valor || 0); qtd++; }
     else if (c.categoria === CATEGORIA_COFRINHO_RESGATE) { resgatado += Number(c.valor || 0); qtd++; }
   }
@@ -302,6 +303,8 @@ export function totaisPorNatureza(contas) {
     const s = situacaoDe(c);
     if (s.natureza === 'receita') s.feito ? (t.recebido += v) : (t.aReceber += v);
     else if (s.natureza === 'despesa') { s.feito ? (t.pago += v) : (t.aPagar += v); if (s.chave === 'atrasado') t.vencido += v; }
+    // Cofrinho e transferência: só o que já aconteceu (programado ainda não mexeu no dinheiro).
+    else if (!s.feito) continue;
     else if (s.natureza === 'reserva') c.categoria === CATEGORIA_COFRINHO_RESGATE ? (t.resgatado += v) : (t.guardado += v);
     else t.movimentado += v;
   }

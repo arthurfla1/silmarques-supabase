@@ -65,6 +65,7 @@ describe('totais por natureza (o caso da tela: salário somava como "pago")', ()
     c({ tipo_transacao: 'transferencia', categoria: G, valor: 1000, vencimento: ontem }),
     c({ tipo_transacao: 'transferencia', categoria: R, valor: 400, vencimento: ontem }),
     c({ tipo_transacao: 'transferencia', categoria: '🔄 Transferência', valor: 5000, vencimento: ontem }),
+    c({ tipo_transacao: 'transferencia', categoria: G, valor: 777, status: 'pendente', vencimento: futuro }), // programado: fora
   ];
   it('separa recebido, pago, vencido e deixa cofrinho e transferência fora do saldo', () => {
     expect(totaisPorNatureza(lanc)).toEqual({

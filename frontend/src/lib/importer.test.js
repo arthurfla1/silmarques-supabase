@@ -654,3 +654,33 @@ describe('cofrinho na importação', () => {
     expect(gemini.prompts).toHaveLength(0);
   });
 });
+
+describe('regras do usuário e banco de origem na importação', () => {
+  it('regra com natureza muda o tipo; compara sem pontuação; a mais específica ganha; grava o banco', async () => {
+    sb().db.regras_classificacao = [
+      { id: 'g1', household_id: HH, palavra_chave: 'pix qr code', categoria: '🛒 Supermercado', tipo_transacao: null },
+      { id: 'g2', household_id: HH, palavra_chave: 'pix qr code itau unibanco', categoria: '🔄 Transferência', tipo_transacao: 'transferencia' },
+      { id: 'g3', household_id: HH, palavra_chave: 'mercado livre', categoria: '💰 Salário', tipo_transacao: 'receita' },
+    ];
+    const ITAU = `Data,Valor,Identificador,Descrição
+01/11/2026,-60,a,PAGAMENTO DE PIX QR CODE - LAYS
+02/11/2026,-1287.91,b,PAGAMENTO DE PIX QR CODE - ITAU UNIBANCO HOLDING S A
+03/11/2026,-2196.51,c,Salario Mercado-Livre
+`;
+    const { transacoes } = await processarExtratoCSV(csv('itau_extrato.csv', ITAU), HH);
+    expect(transacoes.map(t => [t.tipo_transacao, t.categoria, t.categoria_confirmada])).toEqual([
+      ['despesa', '🛒 Supermercado', true],
+      ['transferencia', '🔄 Transferência', true],
+      ['receita', '💰 Salário', true],
+    ]);
+    expect(transacoes[0].banco).toBe('Nubank'); // layout do CSV é o do Nubank conta
+  });
+
+  it('banco não identificado fica vazio (não grava "PDF" nem "OFX" como banco)', async () => {
+    const { nomeDoBanco } = await import('./importer');
+    expect(nomeDoBanco({ banco: { nome: 'Itaú (PDF, fatura)' } })).toBe('Itaú');
+    expect(nomeDoBanco({ banco: { nome: 'Banco não identificado (PDF)' } })).toBeNull();
+    expect(nomeDoBanco({ banco: { nome: 'OFX (cartão)' } })).toBeNull();
+    expect(nomeDoBanco({ banco: { nome: 'Nubank (conta, PDF)' } })).toBe('Nubank');
+  });
+});

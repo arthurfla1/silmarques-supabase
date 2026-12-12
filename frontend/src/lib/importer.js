@@ -2,6 +2,7 @@ import { extrairPaginasPdf, pareceExtratoNubank, lerExtratoNubankPDF } from './e
 import { lerExtratoPdfGenerico, tirarDadosPessoais } from './extratoPdfGenerico';
 import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData, movimentoCofrinho } from './extratos';
 import { CATEGORIA_COFRINHO_GUARDADO, CATEGORIA_COFRINHO_RESGATE } from './constants';
+import { regraBate } from './criterios';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase } from './supabase';
 
@@ -141,9 +142,13 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
   
   for (let i = 0; i < transacoesNovas.length; i++) {
     const t = transacoesNovas[i];
-    const regra = regras?.find(r => t.descricao.toLowerCase().includes(r.palavra_chave.toLowerCase()));
-    
+    // Regra criada pelo usuário: compara sem acento/maiúscula; a mais específica (texto maior) ganha.
+    const regra = (regras || [])
+      .filter(r => r.palavra_chave && regraBate(r.palavra_chave, t.descricao))
+      .sort((a, b) => b.palavra_chave.length - a.palavra_chave.length)[0];
+
     if (regra) {
+      if (regra.tipo_transacao) t.tipo_transacao = regra.tipo_transacao;
       paraInserir[i] = { t, categoria: regra.categoria, confirmada: true };
     } else if (t.tipo_transacao === 'transferencia' && t.cofrinho) {
       // Aplicação / resgate de cofrinho ou caixinha: a categoria guarda se entrou ou saiu.
@@ -249,6 +254,7 @@ ${bloco.map(x => `- ${x.descricao}`).join('\n')}`;
       cartao_id: extrato.ehCartao ? (defaultCartao || null) : null,
       tipo_transacao: t.tipo_transacao,
       natureza_custo: t.tipo_transacao === 'despesa' ? 'variavel' : null,
+      banco: nomeDoBanco(extrato),
       hash_dedup: t.hash,
       importacao_id: importacao?.id,
       categoria_confirmada: confirmada,
@@ -448,4 +454,11 @@ export function categoriaPorPalavra(descricao, tipo) {
     if (tipo === 'receita' ? deEntrada : !deEntrada) return chave;
   }
   return null;
+}
+
+/** Nome limpo do banco do extrato ("Itaú (PDF, fatura)" -> "Itaú"); null se não reconhecido. */
+export function nomeDoBanco(extrato) {
+  const nome = String(extrato?.banco?.nome || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  if (!nome || /^(pdf|ofx|csv|desconhecido|gen[eé]rico|banco)$/i.test(nome) || /n[aã]o identificado|gen[eé]rico|desconhecido/i.test(nome)) return null;
+  return nome;
 }

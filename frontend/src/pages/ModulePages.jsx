@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon, TrendingUp, TrendingDown } from 'lucide-react';
-import { contasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
+import { contasApi, regrasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
 import { supabase } from '../lib/supabase';
 import { processarVariosExtratos, salvarTransacoesImportadas } from '../lib/importer';
 import { useApiList } from '../hooks/useApiList';
@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { InvestimentosView } from './InvestimentosView';
 import { DashboardContasView } from './DashboardContasView';
 import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/CartaoVisual';
+import { HistoricoContas } from '../components/HistoricoContas';
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
 import { generateVehicleReport, generateOSReport } from '../lib/pdfGenerator';
@@ -58,32 +59,18 @@ function TotalNatureza({ icon:Icon, titulo, valor, detalhe, tom='neutral' }) {
   );
 }
 
-// Filtros da lista: por natureza (despesa/receita/reserva/entre contas) e por situação.
-const FILTROS_CONTAS = [
-  { k: 'todas', l: 'Todas' }, { k: 'revisao', l: '⚠️ Revisar' },
-  { k: 'despesa', l: 'Despesas' }, { k: 'receita', l: 'Receitas' },
-  { k: 'reserva', l: '🐷 Reservas' }, { k: 'movimentacao', l: '↔ Entre contas' },
-  { k: 'aberto', l: 'Em aberto' }, { k: 'atrasado', l: 'Atrasadas' },
-];
-export function passaNoFiltro(c, filtro) {
-  if (filtro === 'todas') return true;
-  if (filtro === 'revisao') return c.categoria_confirmada === false;
-  const s = situacaoDe(c);
-  if (filtro === 'aberto') return !s.feito && (s.natureza === 'despesa' || s.natureza === 'receita');
-  if (filtro === 'atrasado') return s.alerta;
-  return s.natureza === filtro;
-}
-
 export function ContasPage() {
   const { data:contas, setData:setContas, loading, error, reload, saving, actionError, save, remove } = useCRUD(contasApi);
   const { familia } = useFamilia();
   const [modal, setModal] = useState(null);
-  const [filtro, setFiltro] = useState('todas');
-  const [busca, setBusca] = useState('');
+  const [regras, setRegras] = useState([]);
+  const [erroLote, setErroLote] = useState('');
+  useEffect(() => { regrasApi.list().then(setRegras).catch(() => setRegras([])); }, []);
   const [periodo, setPeriodo] = useState('mes'); // 'mes', 'trimestre', 'ano', 'custom', 'todos'
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importCartao, setImportCartao] = useState(''); // "Importar fatura deste cartão" já escolhe o cartão
   const [importModalStep, setImportModalStep] = useState(1);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [visao, setVisao] = useState('Geral');
@@ -131,10 +118,29 @@ export function ContasPage() {
     return true;
   });
 
-  const lista = [...contasFiltradasPorPeriodo].filter(c => {
-    if (busca && !c.descricao.toLowerCase().includes(busca.toLowerCase())) return false;
-    return passaNoFiltro(c, filtro);
-  }).sort((a,b) => new Date(a.vencimento)-new Date(b.vencimento));
+  // Edição em lote / rápida do histórico: grava e atualiza a lista sem recarregar a página.
+  const alterarVarios = async (ids, alteracao) => {
+    setErroLote('');
+    try {
+      const alteradas = await contasApi.updateMany(ids, alteracao);
+      const porId = new Map(alteradas.map(c => [c.id, c]));
+      setContas(prev => prev.map(c => porId.get(c.id) || c));
+      return true;
+    } catch (e) {
+      setErroLote(e.message || 'Erro ao salvar as alterações.');
+      return false;
+    }
+  };
+  const salvarRegra = async (regra) => {
+    try {
+      const salva = await regrasApi.salvar(regra);
+      setRegras(prev => [salva, ...prev.filter(r => r.id !== salva.id && r.palavra_chave !== salva.palavra_chave)]);
+    } catch (e) { setErroLote('Alterações salvas, mas a regra não: ' + (e.message || e)); }
+  };
+  const excluirRegra = async (id) => {
+    try { await regrasApi.remove(id); setRegras(prev => prev.filter(r => r.id !== id)); }
+    catch (e) { setErroLote(e.message || 'Erro ao apagar a regra.'); }
+  };
 
   // Cada natureza com seu total: receita (recebido/a receber), despesa (pago/a pagar/vencido).
   // Cofrinho e transferência entre contas aparecem à parte e não entram no saldo.
@@ -162,7 +168,7 @@ export function ContasPage() {
       <SectionHeader title="Contas da casa" subtitle="Vencimentos, pagamentos e gastos por categoria."
         action={
           <div style={{ display:'flex', gap:10 }}>
-            <Btn variant="secondary" icon={Download} onClick={()=>{setImportModalStep(1);setImportModalOpen(true);}}>Importar Extrato</Btn>
+            <Btn variant="secondary" icon={Download} onClick={()=>{setImportCartao('');setImportModalStep(1);setImportModalOpen(true);}}>Importar Extrato</Btn>
             <Btn icon={Plus} onClick={()=>setModal({})}>Nova conta</Btn>
           </div>
         }/>
@@ -301,50 +307,18 @@ export function ContasPage() {
           ))}
         </Card>
       )}
-      <div style={{ display:'flex', gap:8, marginBottom:14, flexWrap:'wrap', alignItems:'center' }}>
-        <div style={{ position:'relative', flex:'1 1 200px' }}>
-          <Search size={16} style={{ position:'absolute', left:12, top:12, color:'var(--sm-text-faint)' }}/>
-          <Input placeholder="Buscar conta..." value={busca} onChange={e=>setBusca(e.target.value)} style={{ paddingLeft:36 }}/>
-        </div>
-        {FILTROS_CONTAS.map(({ k, l })=>(
-          <button key={k} onClick={()=>setFiltro(k)} style={{ padding:'8px 14px', borderRadius:999, fontSize:13, fontWeight:600, border:'1px solid var(--sm-border)', background:filtro===k?'var(--sm-red)':'transparent', color:filtro===k?'#fff':'var(--sm-text-soft)', cursor:'pointer' }}>{l}</button>
-        ))}
-      </div>
-      {lista.length===0 ? <EmptyState icon={Receipt} title="Nenhuma conta encontrada"/> : (
-        <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-          {lista.map(c=>{
-            const st=situacaoDe(c);
-            const riscar = st.natureza === 'despesa' && st.feito; // só conta paga fica riscada
-            const isIndividual = c.visibilidade === 'Individual';
-            return (
-              <Card key={c.id} style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-                <button onClick={()=>togglePaga(c)} title={acaoDeMarcar(c)} aria-label={acaoDeMarcar(c)} style={{ background:'transparent', border:'none', color:c.status==='paga'?'var(--sm-green)':'var(--sm-text-faint)', display:'flex', cursor:'pointer' }}>
-                  {c.status==='paga'?<CheckCircle2 size={24}/>:<Circle size={24}/>}
-                </button>
-                <div style={{ flex:'1 1 180px', minWidth:0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <div style={{ fontWeight:600, fontSize:14.5, textDecoration:riscar?'line-through':'none', color:riscar?'var(--sm-text-faint)':'var(--sm-text)' }}>{c.descricao}</div>
-                    {isIndividual && <Badge tone="neutral" style={{ fontSize: 10 }}>Individual</Badge>}
-                    {c.categoria_confirmada === false && <Badge tone="amber" style={{ fontSize: 10 }}>⚠️ IA Sugeriu</Badge>}
-                  </div>
-                  <div style={{ fontSize:12.5, color:'var(--sm-text-soft)', marginTop:2 }}>{c.categoria} · {c.forma||'—'} · {c.responsavel||'—'}</div>
-                </div>
-                <Badge tone={st.tom}>{st.rotulo}</Badge>
-                <div style={{ textAlign:'right', minWidth:90 }}>
-                  <div style={{ fontWeight:700, fontFamily:'Outfit', fontSize:15, color: st.natureza === 'receita' ? 'var(--sm-green)' : st.natureza === 'reserva' ? 'var(--sm-blue)' : st.natureza === 'movimentacao' ? 'var(--sm-text-soft)' : 'var(--sm-text)' }}>
-                    {{ receita: '+ ', despesa: '− ', reserva: '🐷 ', movimentacao: '↔ ' }[st.natureza]}{fmtMoney(c.valor)}
-                  </div>
-                  <div style={{ fontSize:12, color:'var(--sm-text-soft)' }}>{fmtDate(c.vencimento)}</div>
-                </div>
-                <div style={{ display:'flex', gap:6 }}>
-                  <IconBtn icon={Edit2} onClick={()=>setModal(c)}/>
-                  <IconBtn icon={Trash2} tone="red" onClick={()=>remove(c.id)}/>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      {erroLote && <ErrorBanner message={erroLote}/>}
+      <HistoricoContas
+        contas={contasFiltradasPorPeriodo}
+        todasContas={contasVisiveis}
+        regras={regras}
+        onAlterarVarios={alterarVarios}
+        onSalvarRegra={salvarRegra}
+        onExcluirRegra={excluirRegra}
+        onToggle={togglePaga}
+        onEditar={(c) => setModal(c)}
+        onExcluir={(id) => remove(id)}
+      />
       </>
       )}
 
@@ -357,6 +331,7 @@ export function ContasPage() {
           actionError={actionErrorCartao}
           save={saveCartao} 
           remove={removeCartao} 
+          onImportarFatura={(cartaoId) => { setImportCartao(cartaoId); setImportModalStep(1); setImportModalOpen(true); }}
           onPagarFatura={async (cartaoId) => {
             if (!confirm('Deseja marcar todas as contas pendentes deste cartão como pagas?')) return;
             const pendentes = contas.filter(c => c.cartao_id === cartaoId && c.status !== 'paga');
@@ -371,6 +346,8 @@ export function ContasPage() {
       {activeTab === 'investimentos' && (
         <InvestimentosView
           investimentos={investimentos.filter(i => visao === 'Geral' ? i.visibilidade === 'Geral' : i.visibilidade === 'Individual')}
+          contas={contasVisiveis}
+          visibilidade={visao}
           saving={savingInv}
           save={saveInv}
           remove={removeInv}
@@ -386,6 +363,7 @@ export function ContasPage() {
       {importModalOpen && (
         <Modal title="Importar Extrato Bancário" onClose={() => { if (importModalStep === 2 && !confirm('Fechar sem salvar? As transações analisadas serão descartadas.')) return; setImportModalOpen(false); }} width={importModalStep === 1 ? 780 : importModalStep === 2 ? 1160 : 520}>
           <ImportExtratoForm
+            cartaoInicial={importCartao}
             onStepChange={setImportModalStep}
             familia={familia}
             contasExistentes={contas}
@@ -607,12 +585,12 @@ const DynamicSelect = ({ value, onChange, options, style }) => {
   );
 };
 
-function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange }) {
+function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange, cartaoInicial = '' }) {
   const [files, setFiles] = useState([]);
   const [progresso, setProgresso] = useState(null); // { texto } enquanto lê ou salva
   const [limiteLinhas, setLimiteLinhas] = useState(200);
   const [defaultResponsavel, setDefaultResponsavel] = useState('');
-  const [defaultCartao, setDefaultCartao] = useState('');
+  const [defaultCartao, setDefaultCartao] = useState(cartaoInicial || '');
   const [defaultVisibilidade, setDefaultVisibilidade] = useState('Geral');
   const [preview, setPreview] = useState([]);
   const [step, setStep] = useState(1);
@@ -1214,7 +1192,7 @@ function CartaoForm({ cartao, saving, actionError, onSave, onClose }) {
   );
 }
 
-function CartoesView({ cartoes, contas, familia = [], saving, actionError, save, remove, onPagarFatura }) {
+function CartoesView({ cartoes, contas, familia = [], saving, actionError, save, remove, onPagarFatura, onImportarFatura }) {
   const [modal, setModal] = useState(null);
   const [detalheId, setDetalheId] = useState(null);
 
@@ -1259,6 +1237,9 @@ function CartoesView({ cartoes, contas, familia = [], saving, actionError, save,
                       <span>Disp. {fmtMoney(r.disponivel)}</span>
                       <span>Vence dia {c.dia_vencimento}</span>
                     </div>
+                    {r.ultimoPagamento && (
+                      <div style={{ marginTop: 4 }}>Último pagamento: <strong style={{ color: 'var(--sm-text)' }}>{fmtMoney(r.ultimoPagamento.valor)}</strong> em {fmtDate(r.ultimoPagamento.vencimento)}</div>
+                    )}
                   </div>
                 </div>
               );
@@ -1273,6 +1254,7 @@ function CartoesView({ cartoes, contas, familia = [], saving, actionError, save,
               onEditar={() => setModal(detalhe)}
               onExcluir={() => { remove(detalhe.id); setDetalheId(null); }}
               onFechar={() => setDetalheId(null)}
+              onImportarFatura={onImportarFatura ? () => onImportarFatura(detalhe.id) : undefined}
             />
           )}
         </>

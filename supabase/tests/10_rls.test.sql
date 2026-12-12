@@ -188,6 +188,22 @@ select teste.ok('importação: sem ON CONFLICT, o lançamento repetido é recusa
 select teste.ok('importação: contas lançadas à mão (sem hash) continuam podendo se repetir',
   teste.linhas($$insert into contas (household_id, descricao, categoria, vencimento) values
     ('aaaaaaaa-0000-0000-0000-000000000000','Igual','x','2026-01-01'), ('aaaaaaaa-0000-0000-0000-000000000000','Igual','x','2026-01-01')$$) = 2);
+-- Critérios financeiros (migration 018)
+select teste.ok('regra automática pode guardar a natureza (transferência) junto com a categoria',
+  teste.linhas($$insert into regras_classificacao (household_id, palavra_chave, categoria, tipo_transacao) values
+    ('aaaaaaaa-0000-0000-0000-000000000000','aplicacao cofrinhos','🐷 Guardado no Cofrinho','transferencia')$$) = 1);
+select teste.ok('regra sem natureza continua valendo (só categoria)',
+  teste.linhas($$insert into regras_classificacao (household_id, palavra_chave, categoria) values
+    ('aaaaaaaa-0000-0000-0000-000000000000','padaria','🥖 Padaria')$$) = 1);
+select teste.ok('regra com natureza inválida é recusada',
+  teste.linhas($$insert into regras_classificacao (household_id, palavra_chave, categoria, tipo_transacao) values
+    ('aaaaaaaa-0000-0000-0000-000000000000','x','x','gasto')$$) = -1);
+select teste.ok('lançamento guarda o banco de origem',
+  teste.retorno($$insert into contas (household_id, descricao, categoria, vencimento, banco) values
+    ('aaaaaaaa-0000-0000-0000-000000000000','REND PAGO','x','2026-01-01','Itaú') returning banco$$) = 'Itaú');
+select teste.ok('A NÃO cria regra na casa B',
+  teste.linhas($$insert into regras_classificacao (household_id, palavra_chave, categoria) values
+    ('bbbbbbbb-0000-0000-0000-000000000000','y','y')$$) = -1);
 select teste.ok('A NÃO vê investimento Individual do outro morador', teste.conta('select 1 from investimentos') = 0);
 select teste.ok('cartões: só os da casa A', teste.conta('select 1 from cartoes') = 1);
 select teste.ok('estoque: só da casa A', teste.conta('select 1 from estoque') = 1);
