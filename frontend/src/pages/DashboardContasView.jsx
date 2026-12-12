@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Card, SectionHeader, Select, Metric, ProgressBar, EmptyState } from '../components/ui';
-import { fmtMoney, fmtDate, faturaDoCartao } from '../lib/constants';
+import { fmtMoney, fmtDate, faturaDoCartao, resumoCofrinho } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, CreditCard, DollarSign, PieChart as PieChartIcon, Activity } from 'lucide-react';
 
@@ -101,6 +101,9 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
     };
   });
 
+  // Cofrinhos / caixinhas: dinheiro guardado e resgatado no período (não é gasto nem renda)
+  const cofrinho = resumoCofrinho(contasCurrent);
+
   // Investimentos
   const totalInvestido = investimentos.filter(i => !i.is_caixinha).reduce((acc, i) => acc + Number(i.valor_atual), 0);
   const totalCaixinhas = investimentos.filter(i => i.is_caixinha).reduce((acc, i) => acc + Number(i.valor_atual), 0);
@@ -179,6 +182,32 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
           </div>
         </Card>
       </div>
+
+      {cofrinho.qtd > 0 && (
+        <div data-testid="resumo-cofrinho">
+        <Card style={{ padding: 16, borderLeft: '4px solid var(--sm-blue)', display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
+          <div style={{ fontSize: 12, color: 'var(--sm-text-soft)', fontWeight: 600, textTransform: 'uppercase', minWidth: 140 }}>
+            🐷 Cofrinhos no período
+            <div style={{ fontWeight: 400, textTransform: 'none', marginTop: 4, color: 'var(--sm-text-faint)' }}>
+              Não entra em receitas nem despesas
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Guardado</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--sm-text)' }}>{fmtMoney(cofrinho.guardado)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>Resgatado</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--sm-text)' }}>{fmtMoney(cofrinho.resgatado)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--sm-text-soft)' }}>{cofrinho.liquido >= 0 ? 'Ficou guardado' : 'Saiu do cofrinho'}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: cofrinho.liquido >= 0 ? 'var(--sm-green)' : 'var(--sm-amber)' }}>{fmtMoney(Math.abs(cofrinho.liquido))}</div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--sm-text-faint)' }}>{cofrinho.qtd} movimentações</div>
+        </Card>
+        </div>
+      )}
 
       {/* Gráficos */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>

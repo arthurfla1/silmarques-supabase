@@ -346,6 +346,24 @@ const PAGAMENTO_DE_FATURA = /pagamento (recebido|da fatura|de fatura|fatura|em l
 // Dinheiro que só muda de lugar (investimento, reserva, limite): não é gasto nem renda.
 const MOVIMENTO_PROPRIO = /aplicacao|resgate|transf(erencia)? (entre contas|mesma titularidade)|guardado|caixinha|cofrinho|porquinho|compra de (bdr|acoes|cripto|nucoins)|venda de (bdr|acoes|cripto|nucoins)|reserva de ipo|limite adicional|valor mensal programado/;
 
+// Cofrinho do Itaú, caixinha do Nubank, porquinho, RDB/CDB de liquidez, poupança, "Reserva"...
+const COFRINHO = /cofrinho|cofre|\bcof\b|caixinha|porquinho|guardad|resgatad|\brdb\b|\bcdb\b|poupanca|aplic(acao|\.)?\b|\bresgate\b|\breserva\b/;
+const NAO_E_COFRINHO = /limite adicional|reserva de ipo|\b(bdr|acoes|cripto|nucoins|fii|tesouro direto)\b|rend(imento)?s? pago|\brendimento/;
+
+/**
+ * Movimento de cofrinho/caixinha: 'guardado' (saiu da conta para guardar) ou 'resgate' (voltou).
+ * A direção do extrato manda; sem ela, as palavras decidem. Rendimento não entra (é receita).
+ */
+export function movimentoCofrinho(l) {
+  const d = normalizar(l?.descricao || '');
+  if (!COFRINHO.test(d) || NAO_E_COFRINHO.test(d)) return null;
+  if (l.direcao === 'saida') return 'guardado';
+  if (l.direcao === 'entrada') return 'resgate';
+  if (/aplic|guardad|\bsaida\b/.test(d)) return 'guardado';
+  if (/resgat|\bentrada\b/.test(d)) return 'resgate';
+  return null;
+}
+
 /** Decide receita / despesa / transferência a partir da direção e da descrição. */
 export function tipoDoLancamento(l, ehCartao, titular = null) {
   const d = normalizar(l.descricao);

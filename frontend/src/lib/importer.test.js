@@ -633,3 +633,24 @@ describe('IA das categorias gastando o mínimo do limite grátis', () => {
     expect(r.transacoes).toHaveLength(14);
   });
 });
+
+describe('cofrinho na importação', () => {
+  const ITAU = `Data,Valor,Identificador,Descrição
+01/11/2026,-500,a,SAÍDA - APLICACAO COFRINHOS
+05/11/2026,200,b,ENTRADA - RESGATE COFRINHOS
+06/11/2026,0.35,c,REND PAGO APLIC AUT MAIS
+07/11/2026,45.90,d,Resgate de limite adicional
+`;
+  it('aplicação e resgate viram categorias próprias, como transferência, sem gastar IA', async () => {
+    vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
+    const { transacoes } = await processarExtratoCSV(csv('itau.csv', ITAU), HH);
+    expect(transacoes.map(t => [t.descricao, t.tipo_transacao, t.categoria])).toEqual([
+      ['SAÍDA - APLICACAO COFRINHOS', 'transferencia', '🐷 Guardado no Cofrinho'],
+      ['ENTRADA - RESGATE COFRINHOS', 'transferencia', '🐷 Resgate do Cofrinho'],
+      ['REND PAGO APLIC AUT MAIS', 'receita', '📈 Rendimentos / Investimentos'],
+      ['Resgate de limite adicional', 'transferencia', '🔄 Transferência'],
+    ]);
+    expect(transacoes[0].categoria_confirmada).toBe(true);
+    expect(gemini.prompts).toHaveLength(0);
+  });
+});

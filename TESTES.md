@@ -62,3 +62,7 @@ com datas relativas a "hoje" para os testes não envelhecerem. O fuso dos testes
 - Transferências e palavras óbvias (rendimento, iFood, farmácia, posto, energia...) são classificadas sem IA.
 - Cada descrição diferente vai uma vez só para a IA, em blocos de 150.
 - Erro 429/limite: mensagem em português dizendo que o extrato foi lido e os sem categoria ficaram "Outros"; nos próximos arquivos da mesma importação a IA não é chamada de novo.
+
+### Cofrinho / caixinha
+- `movimentoCofrinho` (extratos.js): aplicação/guardado = "🐷 Guardado no Cofrinho", resgate = "🐷 Resgate do Cofrinho"; rendimento e "resgate de limite adicional" não contam.
+- Continuam como transferência (fora de receitas e despesas); o dashboard mostra guardado, resgatado e o que ficou no período.

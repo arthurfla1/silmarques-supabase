@@ -22,8 +22,8 @@ export const daysUntil = (dateStr) => {
   return Math.round((d - t) / 86400000);
 };
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-export const CONTA_CATEGORIAS = ['💧 Água', '⚡ Energia', '🌐 Internet', '📱 Telefone', '🏢 Condomínio', '🔥 Gás', '📺 Streaming', '📚 Escola', '💳 Cartões', '🏦 Financiamentos','🏠 Aluguel', '🛡️ Seguro Residencial', '🧾 Impostos', '🍿 Cinema', '🍽️ Restaurantes', '🥖 Padaria', '🛍️ Compras em Shopping', '📦 Compras Online', '🛒 Supermercado', '💊 Farmácia', '🚗 Transporte/Combustível', '🐶 Pet', '✨ Outros'];
-export const RECEITA_CATEGORIAS = ['💰 Salário', '🚀 Renda Extra / Freelance', '📈 Rendimentos / Investimentos', '🎁 Presente / Doação', '🤝 Empréstimo Recebido', '📦 Venda de Itens', '🔄 Transferência', '✨ Outras Receitas'];
+export const CONTA_CATEGORIAS = ['💧 Água', '⚡ Energia', '🌐 Internet', '📱 Telefone', '🏢 Condomínio', '🔥 Gás', '📺 Streaming', '📚 Escola', '💳 Cartões', '🏦 Financiamentos','🏠 Aluguel', '🛡️ Seguro Residencial', '🧾 Impostos', '🍿 Cinema', '🍽️ Restaurantes', '🥖 Padaria', '🛍️ Compras em Shopping', '📦 Compras Online', '🛒 Supermercado', '💊 Farmácia', '🚗 Transporte/Combustível', '🐶 Pet', '🐷 Guardado no Cofrinho', '✨ Outros'];
+export const RECEITA_CATEGORIAS = ['💰 Salário', '🚀 Renda Extra / Freelance', '📈 Rendimentos / Investimentos', '🎁 Presente / Doação', '🤝 Empréstimo Recebido', '📦 Venda de Itens', '🐷 Resgate do Cofrinho', '🔄 Transferência', '✨ Outras Receitas'];
 export const ESTOQUE_CATEGORIAS = ['Alimentos','Bebidas','Produtos de Limpeza','Higiene Pessoal','Medicamentos','Ração Pet','Utilidades Domésticas','Outros'];
 export const ESTOQUE_LOCAIS = ['Geladeira','Freezer','Despensa','Armário','Lavanderia','Banheiro','Garagem'];
 export const LIMPEZA_AMBIENTES = ['Sala','Cozinha','Quartos','Banheiros','Área de Serviço','Quintal','Garagem'];
@@ -225,3 +225,19 @@ export function valorNaFatura(c) {
 }
 export const faturaDoCartao = (cartaoId, contas) =>
   Math.max(0, Math.round(contas.filter(c => c.cartao_id === cartaoId).reduce((s, c) => s + valorNaFatura(c), 0) * 100) / 100);
+
+// Cofrinho / caixinha / reserva: dinheiro que sai da conta para guardar e volta no resgate.
+// São transferências (não são gasto nem renda); a categoria guarda a direção.
+export const CATEGORIA_COFRINHO_GUARDADO = '🐷 Guardado no Cofrinho';
+export const CATEGORIA_COFRINHO_RESGATE = '🐷 Resgate do Cofrinho';
+
+/** Guardado, resgatado e o líquido (guardado − resgatado) dos lançamentos informados. */
+export function resumoCofrinho(contas) {
+  let guardado = 0, resgatado = 0, qtd = 0;
+  for (const c of contas) {
+    if (c.categoria === CATEGORIA_COFRINHO_GUARDADO) { guardado += Number(c.valor || 0); qtd++; }
+    else if (c.categoria === CATEGORIA_COFRINHO_RESGATE) { resgatado += Number(c.valor || 0); qtd++; }
+  }
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { guardado: r2(guardado), resgatado: r2(resgatado), liquido: r2(guardado - resgatado), qtd };
+}

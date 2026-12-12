@@ -1,6 +1,7 @@
 import { extrairPaginasPdf, pareceExtratoNubank, lerExtratoNubankPDF } from './extratoPdf';
 import { lerExtratoPdfGenerico, tirarDadosPessoais } from './extratoPdfGenerico';
-import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData } from './extratos';
+import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData, movimentoCofrinho } from './extratos';
+import { CATEGORIA_COFRINHO_GUARDADO, CATEGORIA_COFRINHO_RESGATE } from './constants';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase } from './supabase';
 
@@ -80,6 +81,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
     tipo_transacao: tipoDoLancamento(l, extrato.ehCartao, extrato.titular),
     forma: formaDoLancamento(l, extrato.ehCartao),
     categoriaBanco: categoriaDoBanco(l.categoriaBanco),
+    cofrinho: movimentoCofrinho(l),
   }));
 
   // 4. Hash (base da deduplicação). Duas compras iguais no mesmo dia viram #1 e #2, não uma só.
@@ -143,6 +145,9 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
     
     if (regra) {
       paraInserir[i] = { t, categoria: regra.categoria, confirmada: true };
+    } else if (t.tipo_transacao === 'transferencia' && t.cofrinho) {
+      // Aplicação / resgate de cofrinho ou caixinha: a categoria guarda se entrou ou saiu.
+      paraInserir[i] = { t, categoria: t.cofrinho === 'guardado' ? CATEGORIA_COFRINHO_GUARDADO : CATEGORIA_COFRINHO_RESGATE, confirmada: true };
     } else if (t.tipo_transacao === 'transferencia') {
       // Transferência entre contas próprias, aplicação/resgate: não precisa de IA.
       paraInserir[i] = { t, categoria: '🔄 Transferência', confirmada: false };

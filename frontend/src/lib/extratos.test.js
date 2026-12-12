@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lerExtrato, lerTextoDoArquivo, parseValor, parseData, detectarSeparador, tipoDoLancamento, formaDoLancamento, categoriaDoBanco } from './extratos';
+import { lerExtrato, lerTextoDoArquivo, parseValor, parseData, detectarSeparador, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, movimentoCofrinho } from './extratos';
 
 // Arquivos de exemplo no layout que cada banco exporta (dados inventados).
 // Se um banco mudar o layout, cole aqui um exemplo novo (com dados trocados) e ajuste.
@@ -375,4 +375,38 @@ describe('detalhes da leitura', () => {
     ['01 dez 2026', '2026-12-01'], ['1 de março de 2026', '2026-03-01'], ['05/FEV/26', '2026-02-05'],
     ['31/02/2026', null], ['00/01/2026', null], ['2026-13-01', null],
   ])('data "%s" -> %s', (e, d) => expect(parseData(e)).toBe(d));
+});
+
+describe('cofrinho / caixinha: o que é guardar e o que é resgatar', () => {
+  it.each([
+    ['SAÍDA - APLICACAO COFRINHOS', 'saida', 'guardado'],
+    ['ENTRADA - RESGATE COFRINHOS', 'entrada', 'resgate'],
+    ['RESGATE - COF RESGATE CDB', 'entrada', 'resgate'],
+    ['Aplicação RDB', 'saida', 'guardado'],
+    ['Resgate RDB', 'entrada', 'resgate'],
+    ['Dinheiro guardado com resgate planejado', 'saida', 'guardado'],
+    ['Dinheiro resgatado', 'entrada', 'resgate'],
+    ['Caixinha Viagem', 'saida', 'guardado'],
+    ['APLIC AUT POUPANCA', 'saida', 'guardado'],
+    // sem direção (ex.: lançamento antigo no banco): as palavras decidem
+    ['saída - aplicacao cofrinhos', undefined, 'guardado'],
+    ['resgate - cofrinhos', undefined, 'resgate'],
+  ])('"%s" (%s) -> %s', (descricao, direcao, esperado) => {
+    expect(movimentoCofrinho({ descricao, direcao })).toBe(esperado);
+  });
+
+  it.each([
+    ['REND PAGO APLIC AUT MAIS', 'entrada'],   // rendimento é receita
+    ['Resgate de limite adicional', 'entrada'], // limite do cartão Nubank
+    ['Compra de BDR', 'saida'],
+    ['APLICATIVO DE TRANSPORTE', 'saida'],
+    ['PIX ENVIADO MARIA', 'saida'],
+  ])('"%s" não é cofrinho', (descricao, direcao) => {
+    expect(movimentoCofrinho({ descricao, direcao })).toBeNull();
+  });
+
+  it('continua sendo transferência (não conta como gasto nem renda)', () => {
+    expect(tipoDoLancamento({ descricao: 'SAÍDA - APLICACAO COFRINHOS', direcao: 'saida' }, false)).toBe('transferencia');
+    expect(tipoDoLancamento({ descricao: 'ENTRADA - RESGATE COFRINHOS', direcao: 'entrada' }, false)).toBe('transferencia');
+  });
 });
