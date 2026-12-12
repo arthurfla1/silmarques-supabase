@@ -380,12 +380,24 @@ describe('Caixinhas dos extratos', () => {
     const t = card.textContent.replace(/\s+/g, ' ');
     expect(t).toContain('🐷 GuardadoR$ 1.000,00');
     expect(t).toContain('ResgatadoR$ 250,00');
-    expect(t).toContain('📈 RendimentosR$ 2,50');
     expect(t).toContain('Ficou guardadoR$ 750,00');
+    expect(t).toContain('Rendimentos da conta no extrato (ex.: aplicação automática): R$ 2,50 — não entram no cofrinho');
     await app.user.click(within(card).getByRole('button', { name: 'Criar caixinha' }));
-    await waitFor(() => expect(sb().db.investimentos.some(i => i.banco_extrato === 'Itaú')).toBe(true));
-    expect(sb().db.investimentos.find(i => i.banco_extrato === 'Itaú')).toMatchObject({ nome: 'Cofrinho Itaú', is_caixinha: true, valor_investido: 750, valor_atual: 752.5, household_id: HH });
-    expect(await screen.findByRole('button', { name: 'Atualizar pelo extrato' })).toBeInTheDocument();
+    const caixa = () => sb().db.investimentos.find(i => i.banco_extrato === 'Itaú');
+    await waitFor(() => expect(caixa()).toBeTruthy());
+    expect(caixa()).toMatchObject({ nome: 'Cofrinho Itaú', is_caixinha: true, valor_investido: 750, valor_atual: 750, household_id: HH });
+    // o saldo real do app do banco é maior: é o que o cofrinho rendeu lá dentro
+    const card2 = () => screen.getAllByTestId('caixinha-extrato').find(x => x.textContent.includes('Itaú')).parentElement;
+    await app.user.click(await within(card2()).findByRole('button', { name: 'Informar saldo do banco' }));
+    const campo = within(card2()).getByLabelText('Saldo no banco');
+    await app.user.clear(campo);
+    await app.user.type(campo, '801,25');
+    await app.user.click(within(card2()).getByRole('button', { name: 'Salvar saldo' }));
+    await waitFor(() => expect(caixa().valor_atual).toBe(801.25));
+    await waitFor(() => expect(card2().textContent.replace(/\s+/g, ' ')).toContain('rendeu R$ 51,25 (6,8%)'));
+    // atualizar pelo extrato mantém o rendimento informado
+    await app.user.click(within(card2()).getByRole('button', { name: 'Atualizar pelo extrato' }));
+    await waitFor(() => expect(caixa()).toMatchObject({ valor_investido: 750, valor_atual: 801.25 }));
   });
 });
 
