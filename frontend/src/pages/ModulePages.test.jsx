@@ -3,10 +3,14 @@ import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { renderApp } from '../test/renderApp';
 import { sb } from '../test/setup';
 import { HH, dia } from '../test/fixtures';
+import { paginasNubankExemplo } from '../test/nubankPdfFixture';
 
 // Os PDFs têm testes próprios (pdfGenerator.test.js); aqui só conferimos que a tela chama.
 const pdf = vi.hoisted(() => ({ os: vi.fn(async () => true), veiculo: vi.fn(async () => true) }));
 vi.mock('../lib/pdfGenerator', () => ({ generateOSReport: pdf.os, generateVehicleReport: pdf.veiculo }));
+// Leitura de PDF de extrato: o pdf.js fica de fora; o teste entrega o texto com posições.
+const pdfMock = vi.hoisted(() => ({ paginas: null }));
+vi.mock('../lib/extratoPdf', async (original) => ({ ...(await original()), extrairPaginasPdf: async () => pdfMock.paginas }));
 
 let app;
 afterEach(() => { expect(app?.errors ?? []).toEqual([]); app?.restoreConsole(); app = null; });
@@ -15,6 +19,8 @@ const modal = (titulo) => within(screen.getByRole('heading', { name: titulo }).c
 const setValue = (el, value) => fireEvent.change(el, { target: { value } });
 const texto = () => document.body.textContent.replace(/\s+/g, ' ');
 const ultimoInsert = (tabela) => sb().callsFor(tabela, 'insert').at(-1)?.payload;
+// A importação grava em blocos com upsert "ignorar duplicada" (migration 017).
+const ultimaImportacao = () => sb().callsFor('contas', 'upsert').at(-1)?.payload;
 
 // ── CONTAS ──────────────────────────────────────────────────────────────────
 describe('Contas', () => {
@@ -74,8 +80,9 @@ describe('Contas', () => {
     await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
     expect(await screen.findByText('Uber *Trip')).toBeInTheDocument();
     await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
-    await waitFor(() => expect(sb().callsFor('contas', 'insert').length).toBeGreaterThan(0));
-    const gravadas = ultimoInsert('contas');
+    await waitFor(() => expect(sb().callsFor('contas', 'upsert').length).toBeGreaterThan(0));
+    const gravadas = ultimaImportacao();
+    expect(sb().callsFor('contas', 'upsert').at(-1).opts).toEqual({ onConflict: 'household_id,hash_dedup', ignoreDuplicates: true });
     expect(gravadas.map(t => t.descricao)).toEqual(['Uber *Trip', 'Padaria']);
     expect(gravadas[0].categoria).toBe('🚗 Transporte/Combustível');
     expect(sb().db.importacoes[0].status).toBe('concluido');
@@ -98,8 +105,124 @@ describe('Contas — importação (seleção de linhas)', () => {
     const linha = screen.getByText('Padaria').closest('tr');
     await app.user.click(within(linha).getByRole('checkbox'));
     await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
-    await waitFor(() => expect(ultimoInsert('contas')).toBeTruthy());
-    expect(ultimoInsert('contas').map(t => t.descricao)).toEqual(['Uber *Trip']);
+    await waitFor(() => expect(ultimaImportacao()).toBeTruthy());
+    expect(ultimaImportacao().map(t => t.descricao)).toEqual(['Uber *Trip']);
+  });
+
+  it('extrato de outro banco: mostra o formato, desmarca o que já existe e não grava duplicada', async () => {
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+    const m = modal('Importar Extrato Bancário');
+    const br = (iso) => iso.split('-').reverse().join('/');
+    const conteudo = `Extrato de: Agência: 1234 | Conta: 56789-0
+Data;Histórico;Docto.;Crédito (R$);Débito (R$);Saldo (R$)
+${br(dia(-5))};Supermercado do Mês;1;;-800,00;100,00
+${br(dia(-4))};PIX RECEBIDO;2;250,00;;350,00
+`;
+    await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File([conteudo], 'bradesco.csv', { type: 'text/csv' }));
+    await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
+    await screen.findByText('PIX RECEBIDO');
+    const formato = screen.getByTestId('formato-extrato').textContent.replace(/\s+/g, ' ');
+    expect(formato).toContain('Bradesco');
+    expect(formato).toContain('extrato de conta');
+    expect(formato).toContain('1 já existiam');
+    const dup = screen.getAllByText('Supermercado do Mês').map(e => e.closest('tr')).find(Boolean);
+    expect(within(dup).getByRole('checkbox')).not.toBeChecked();
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
+    await waitFor(() => expect(ultimaImportacao()).toBeTruthy());
+    expect(ultimaImportacao().map(t => [t.descricao, t.tipo_transacao, t.forma])).toEqual([['PIX RECEBIDO', 'receita', 'Pix']]);
+    ultimaImportacao().forEach(t => expect(t).not.toHaveProperty('duplicada'));
+    expect(await screen.findByText(/novas transações foram adicionadas/)).toHaveTextContent('1 novas');
+  });
+
+  it('PDF da conta Nubank: mostra que a leitura bateu com o resumo do extrato', async () => {
+    pdfMock.paginas = paginasNubankExemplo();
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+    const m = modal('Importar Extrato Bancário');
+    await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File(['%PDF'], 'Nubank Extrato 2026-03.pdf', { type: 'application/pdf' }));
+    await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
+    await screen.findByText('Compra no débito - Padaria Exemplo');
+    expect(screen.getByTestId('formato-extrato')).toHaveTextContent('Nubank (conta, PDF)');
+    expect(screen.getByTestId('conferencia-extrato').textContent.replace(/\s+/g, ' ')).toContain('Conferido com o resumo do extrato: entradas R$ 2.550,00 e saídas R$ 1.120,40');
+  });
+
+  it('PDF de outro banco explica que é preciso exportar CSV ou OFX', async () => {
+    pdfMock.paginas = [{ largura: 595, itens: [{ x: 50, y: 50, s: 'Extrato Banco Qualquer' }] }];
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+    const m = modal('Importar Extrato Bancário');
+    await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File(['%PDF'], 'extrato.pdf', { type: 'application/pdf' }));
+    await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
+    expect(await screen.findByText(/exporte o extrato em CSV ou OFX/)).toBeInTheDocument();
+  });
+
+  it('vários arquivos de uma vez: resumo por arquivo, repetido entre arquivos desmarcado', async () => {
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+    const m = modal('Importar Extrato Bancário');
+    const out = new File(['Data,Valor,Identificador,Descrição\n01/10/2026,-50,a,Padaria Exemplo\n31/10/2026,-20,b,Café Exemplo\n'], '2026-10.csv', { type: 'text/csv' });
+    const nov = new File(['Data,Valor,Identificador,Descrição\n31/10/2026,-20,b,Café Exemplo\n02/11/2026,-30,c,Mercado Exemplo\n'], '2026-11.csv', { type: 'text/csv' });
+    const ruim = new File(['nome;idade\nAna;30\n'], 'lista.csv', { type: 'text/csv' });
+    await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), [nov, ruim, out]);
+    expect(m.getByText('3 arquivos selecionados')).toBeInTheDocument();
+    await app.user.click(m.getByRole('button', { name: /Analisar 3 Arquivos/ }));
+    const resumo = await screen.findByTestId('arquivos-extrato');
+    const texto = resumo.textContent.replace(/\s+/g, ' ');
+    expect(texto).toContain('2 de 3 arquivos lidos');
+    expect(texto).toContain('1 repetidos ficaram desmarcados');
+    expect(texto).toContain('✗ lista.csv');
+    const cafes = screen.getAllByRole('checkbox', { name: 'Importar Café Exemplo' });
+    expect(cafes.map(c => c.checked)).toEqual([true, false]);
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações \(3\)/ }));
+    expect(await screen.findByText(/novas transações foram adicionadas/)).toHaveTextContent('3 novas');
+    expect(ultimaImportacao().map(t => t.descricao)).toEqual(['Padaria Exemplo', 'Café Exemplo', 'Mercado Exemplo']);
+  });
+
+  it('se a gravação cair no meio, avisa o que foi salvo e continua de onde parou ao clicar de novo', async () => {
+    app = await renderApp('/contas');
+    await abrirPreviaImportacao(app);
+    sb().failNext('contas', 'upsert', 'conexão perdida');
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
+    expect(await screen.findByText(/O restante não foi perdido/)).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações \(2\)/ }));
+    expect(await screen.findByText(/novas transações foram adicionadas/)).toHaveTextContent('2 novas');
+    expect(sb().db.contas.filter(c => ['Uber *Trip', 'Padaria'].includes(c.descricao))).toHaveLength(2);
+  });
+
+  it('fechar a janela com a análise pronta pede confirmação', async () => {
+    app = await renderApp('/contas');
+    await abrirPreviaImportacao(app);
+    window.confirm.mockReturnValueOnce(false);
+    const fechar = screen.getByRole('heading', { name: 'Importar Extrato Bancário' }).closest('.fadein').querySelector('button');
+    await app.user.click(fechar);
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Fechar sem salvar?'));
+    expect(screen.getByText('Uber *Trip')).toBeInTheDocument();
+  });
+
+  it('mesmo mês em duas vezes (dia 1–15 e depois o mês todo): a 2ª só grava o que é novo', async () => {
+    const ATE_15 = 'Data,Valor,Identificador,Descrição\n01/12/2026,3000,a,Salário Exemplo\n10/12/2026,-45.90,c,Padaria Exemplo\n15/12/2026,-7.50,d,Café Exemplo\n';
+    const MES = ATE_15 + '15/12/2026,-7.50,e,Café Exemplo\n20/12/2026,-89.90,f,Mercado Exemplo\n';
+    const importar = async (nome, conteudo) => {
+      await app.user.click(screen.getByRole('button', { name: /Importar Extrato/ }));
+      const m = modal('Importar Extrato Bancário');
+      await app.user.upload(m.getByLabelText(/Selecionar Arquivo/), new File([conteudo], nome, { type: 'text/csv' }));
+      await app.user.click(m.getByRole('button', { name: /Analisar Arquivo/ }));
+      await screen.findByTestId('formato-extrato');
+    };
+    app = await renderApp('/contas');
+
+    await importar('dez-1a15.csv', ATE_15);
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações \(3\)/ }));
+    expect(await screen.findByText(/novas transações foram adicionadas/)).toHaveTextContent('3 novas');
+    await app.user.click(screen.getByRole('button', { name: 'Voltar para Contas' }));
+
+    await importar('dez-completo.csv', MES);
+    expect(screen.getByTestId('formato-extrato').textContent.replace(/\s+/g, ' ')).toContain('3 já existiam e ficaram desmarcados');
+    expect(screen.getAllByRole('checkbox', { name: 'Importar Café Exemplo' }).map(c => c.checked)).toEqual([false, true]);
+    await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações \(2\)/ }));
+    expect(await screen.findByText(/novas transações foram adicionadas/)).toHaveTextContent('2 novas');
+    expect(sb().db.contas.filter(c => (c.vencimento || '').startsWith('2026-12') && c.hash_dedup)).toHaveLength(5);
   });
 
   it('o campo interno "selected" não vai para o banco', async () => {
@@ -110,8 +233,94 @@ describe('Contas — importação (seleção de linhas)', () => {
     await app.user.click(caixa);
     await app.user.click(caixa);
     await app.user.click(screen.getByRole('button', { name: /Confirmar e Salvar Transações/ }));
-    await waitFor(() => expect(ultimoInsert('contas')).toBeTruthy());
-    ultimoInsert('contas').forEach(t => expect(t).not.toHaveProperty('selected'));
+    await waitFor(() => expect(ultimaImportacao()).toBeTruthy());
+    ultimaImportacao().forEach(t => expect(t).not.toHaveProperty('selected'));
+  });
+});
+
+// ── CARTÕES ─────────────────────────────────────────────────────────────────
+describe('Cartões', () => {
+  const abrirCartoes = async () => {
+    app = await renderApp('/contas');
+    await app.user.click(screen.getByRole('button', { name: 'Meus Cartões' }));
+  };
+
+  it('mostra o cartão com banco, titular e bandeira, e vira no clique', async () => {
+    await abrirCartoes();
+    const cartao = screen.getByRole('button', { name: /Nubank Roxinho: mostrar o verso/ });
+    expect(cartao).toHaveAttribute('aria-pressed', 'false');
+    expect(cartao.textContent).toContain('Nubank');
+    expect(cartao.textContent).toContain('ARTHUR TESTE');
+    expect(cartao.textContent).toContain('Mastercard');
+    await app.user.click(cartao);
+    expect(screen.getByRole('button', { name: /Nubank Roxinho: mostrar a frente/ })).toHaveAttribute('aria-pressed', 'true');
+    // Verso: fechamento, vencimento e melhor dia de compra (dia seguinte ao fechamento)
+    expect(cartao.textContent).toContain('dia 3');
+    expect(cartao.textContent).toContain('dia 10');
+    expect(cartao.textContent).toContain('dia 4');
+  });
+
+  it('"Ver detalhes" abre o painel com fatura e faturas anteriores, sem virar o cartão de novo', async () => {
+    await abrirCartoes();
+    const cartao = screen.getByRole('button', { name: /Nubank Roxinho/ });
+    await app.user.click(cartao);
+    await app.user.click(within(cartao).getByRole('button', { name: 'Ver detalhes' }));
+    const painel = screen.getByRole('region', { name: 'Detalhes do cartão Nubank Roxinho' });
+    expect(painel.textContent).toContain('Nenhum lançamento em aberto.');
+    expect(painel.textContent.replace(/\s+/g, ' ')).toContain('R$ 800,00'); // fatura paga vira "fatura anterior"
+    expect(cartao).toHaveAttribute('aria-pressed', 'true');
+    await app.user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('region', { name: /Detalhes do cartão/ })).not.toBeInTheDocument();
+  });
+
+  it('Novo cartão grava final, validade e acabamento', async () => {
+    await abrirCartoes();
+    await app.user.click(screen.getByRole('button', { name: 'Novo Cartão' }));
+    const m = modal('Novo Cartão');
+    await app.user.type(m.getByLabelText(/^Nome ou Apelido/), 'C6 Carbon');
+    await app.user.type(m.getByLabelText(/^Limite/), '5000');
+    await app.user.type(m.getByLabelText(/^Final do cartão/), '55a10'); // letras são ignoradas e corta em 4
+    await app.user.type(m.getByLabelText(/^Validade/), '1132');
+    await app.user.selectOptions(m.getByLabelText(/^Banco Emissor/), 'C6 Bank');
+    await app.user.selectOptions(m.getByLabelText(/^Bandeira/), 'Elo');
+    await app.user.selectOptions(m.getByLabelText(/^Acabamento/), 'metal');
+    await app.user.click(m.getByRole('button', { name: 'Salvar Cartão' }));
+    await waitFor(() => expect(ultimoInsert('cartoes')).toBeTruthy());
+    expect(ultimoInsert('cartoes')).toMatchObject({ nome: 'C6 Carbon', limite: 5000, final_numero: '5510', validade: '11/32', acabamento: 'metal', banco: 'C6 Bank', bandeira: 'Elo', household_id: HH });
+  });
+
+  it('escolher a linha do banco já sugere acabamento e bandeira; trocar de banco limpa a linha', async () => {
+    await abrirCartoes();
+    await app.user.click(screen.getByRole('button', { name: 'Novo Cartão' }));
+    const m = modal('Novo Cartão');
+    await app.user.type(m.getByLabelText(/^Nome ou Apelido/), 'Roxinho UV');
+    await app.user.type(m.getByLabelText(/^Limite/), '9000');
+    await app.user.selectOptions(m.getByLabelText(/^Banco Emissor/), 'Nubank');
+    await app.user.selectOptions(m.getByLabelText(/^Linha do cartão/), 'Ultravioleta');
+    expect(m.getByLabelText(/^Acabamento/)).toHaveValue('metal');
+    expect(m.getByLabelText(/^Bandeira/).textContent).toContain('Padrão (Mastercard Black)');
+    await app.user.click(m.getByRole('button', { name: 'Salvar Cartão' }));
+    await waitFor(() => expect(ultimoInsert('cartoes')).toBeTruthy());
+    expect(ultimoInsert('cartoes')).toMatchObject({ banco: 'Nubank', linha: 'Ultravioleta', acabamento: 'metal', bandeira: null });
+  });
+
+  it('banco sem linhas cadastradas não mostra o campo de linha', async () => {
+    await abrirCartoes();
+    await app.user.click(screen.getByRole('button', { name: 'Novo Cartão' }));
+    const m = modal('Novo Cartão');
+    await app.user.selectOptions(m.getByLabelText(/^Banco Emissor/), 'Wise');
+    expect(m.queryByLabelText(/^Linha do cartão/)).not.toBeInTheDocument();
+  });
+
+  it('cartão sem final e validade grava vazio (null) e acabamento padrão', async () => {
+    await abrirCartoes();
+    await app.user.click(screen.getByRole('button', { name: 'Novo Cartão' }));
+    const m = modal('Novo Cartão');
+    await app.user.type(m.getByLabelText(/^Nome ou Apelido/), 'Simples');
+    await app.user.type(m.getByLabelText(/^Limite/), '100');
+    await app.user.click(m.getByRole('button', { name: 'Salvar Cartão' }));
+    await waitFor(() => expect(ultimoInsert('cartoes')).toBeTruthy());
+    expect(ultimoInsert('cartoes')).toMatchObject({ final_numero: null, validade: null, acabamento: 'padrao', bandeira: null, linha: null });
   });
 });
 

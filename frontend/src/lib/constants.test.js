@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   fmtDate, fmtMoney, todayStr, addDays, daysUntil, clamp, downloadCSV,
-  CONTA_CATEGORIAS, RECEITA_CATEGORIAS, CAR_BRANDS, CARTOES_BANCOS, VISIBILIDADE_OPCOES, PERMISSOES,
+  CONTA_CATEGORIAS, RECEITA_CATEGORIAS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, PERMISSOES,
 } from './constants';
 
 describe('formatação', () => {
@@ -83,6 +83,33 @@ describe('listas fixas', () => {
     Object.entries(CAR_BRANDS).forEach(([marca, modelos]) => {
       expect(modelos.length, marca).toBeGreaterThan(0);
     });
+  });
+  it('bancos de cartão: nomes únicos, separados por país e "Outro" por último', () => {
+    const nomes = CARTOES_BANCOS.map(b => b.nome);
+    expect(new Set(nomes).size).toBe(nomes.length);
+    expect(nomes.at(-1)).toBe('Outro');
+    CARTOES_BANCOS.forEach(b => expect(['Brasil', 'Exterior', 'Outro']).toContain(b.pais));
+    // Os nomes antigos continuam existindo (cartões já cadastrados usam eles)
+    ['Nubank', 'Banco do Brasil', 'Itaú', 'C6 Bank', 'Bradesco', 'Santander', 'Caixa', 'Inter', 'XP', 'BTG Pactual'].forEach(n => expect(nomes).toContain(n));
+  });
+  it('linhas dos bancos: nome e bandeira, sem repetir, e acabamento/cor válidos', () => {
+    const comLinhas = CARTOES_BANCOS.filter(b => b.linhas);
+    expect(comLinhas.length).toBeGreaterThanOrEqual(11);
+    const acabamentos = CARTOES_ACABAMENTOS.map(a => a.valor);
+    comLinhas.forEach(b => {
+      const nomes = b.linhas.map(l => l.nome);
+      expect(new Set(nomes).size).toBe(nomes.length);
+      b.linhas.forEach(l => {
+        expect(l.nome).toBeTruthy();
+        expect(l.bandeira).toBeTruthy();
+        if (l.acabamento) expect(acabamentos).toContain(l.acabamento);
+        if (l.cor) expect(l.cor).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      });
+    });
+  });
+  it('acabamentos batem com o CHECK da migration 016', () => {
+    expect(CARTOES_ACABAMENTOS.map(a => a.valor)).toEqual(['padrao', 'gold', 'platinum', 'black', 'metal']);
+    expect(CARTOES_BANDEIRAS).toContain('Elo');
   });
   it('todo banco de cartão tem nome, cor hex e bandeira', () => {
     CARTOES_BANCOS.forEach(b => {

@@ -23,9 +23,9 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
     authListeners: [],
     storageFiles: {},
 
-    /** Faz a próxima operação `op` na tabela falhar com `message`. */
-    failNext(table, op, message = 'Erro simulado') {
-      mock.failures[`${table}:${op}`] = message;
+    /** Faz a próxima operação `op` na tabela falhar com `message` (ou a de número pular+1). */
+    failNext(table, op, message = 'Erro simulado', pular = 0) {
+      mock.failures[`${table}:${op}`] = { message, pular };
     },
     callsFor(table, op) {
       return mock.calls.filter(c => c.table === table && (!op || c.op === op));
@@ -36,12 +36,15 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
     const state = { table, op: 'select', payload: null, filters: [], order: null, single: false, maybeSingle: false, select: null, returning: false };
 
     const run = () => {
-      mock.calls.push({ table, op: state.op, payload: clone(state.payload), filters: [...state.filters], select: state.select, order: state.order });
+      mock.calls.push({ table, op: state.op, payload: clone(state.payload), opts: state.opts ? clone(state.opts) : undefined, filters: [...state.filters], select: state.select, order: state.order });
       const key = `${table}:${state.op}`;
       if (mock.failures[key]) {
-        const message = mock.failures[key];
-        delete mock.failures[key];
-        return { data: null, error: { message } };
+        const f = mock.failures[key];
+        if (f.pular > 0) f.pular--;
+        else {
+          delete mock.failures[key];
+          return { data: null, error: { message: f.message } };
+        }
       }
       if (!db[table]) db[table] = [];
       const match = (row) => state.filters.every(([col, val, kind]) => {
@@ -80,7 +83,11 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
         db[table] = db[table].filter(r => !match(r));
       } else if (state.op === 'upsert') {
         const arr = Array.isArray(state.payload) ? state.payload : [state.payload];
-        result = arr.map(r => ({ id: r.id || newId(), ...r }));
+        // onConflict + ignoreDuplicates = "ON CONFLICT DO NOTHING" (ex.: índice único da migration 017)
+        const cols = state.opts?.onConflict ? state.opts.onConflict.split(',').map(c => c.trim()) : null;
+        const conflita = (r) => cols && db[table].some(e => cols.every(c => e[c] != null && e[c] === r[c]));
+        const novos = state.opts?.ignoreDuplicates ? arr.filter(r => !conflita(r)) : arr;
+        result = novos.map(r => ({ id: r.id || newId(), created_at: new Date().toISOString(), ...r }));
         db[table].push(...result);
       }
 
@@ -98,7 +105,7 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
     const b = {
       select(cols = '*') { state.select = cols; if (state.op !== 'select') state.returning = true; return b; },
       insert(p) { state.op = 'insert'; state.payload = p; return b; },
-      upsert(p) { state.op = 'upsert'; state.payload = p; return b; },
+      upsert(p, opts) { state.op = 'upsert'; state.payload = p; state.opts = opts || null; return b; },
       update(p) { state.op = 'update'; state.payload = p; return b; },
       delete() { state.op = 'delete'; return b; },
       eq(col, val) { state.filters.push([col, val, 'eq']); return b; },
@@ -154,7 +161,7 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
     async rpc(nome, args = {}) {
       mock.calls.push({ table: 'rpc', op: nome, payload: clone(args) });
       if (mock.failures[`rpc:${nome}`]) {
-        const message = mock.failures[`rpc:${nome}`]; delete mock.failures[`rpc:${nome}`];
+        const message = mock.failures[`rpc:${nome}`].message; delete mock.failures[`rpc:${nome}`];
         return { data: null, error: { message } };
       }
       if (!rpcs[nome]) return { data: null, error: { message: `function ${nome} does not exist` } };
@@ -177,7 +184,7 @@ export function createSupabaseMock({ tables = {}, user = null } = {}) {
       async signUp({ email, options }) {
         mock.calls.push({ table: 'auth', op: 'signUp', payload: { email, options } });
         if (mock.failures['auth:signUp']) {
-          const message = mock.failures['auth:signUp']; delete mock.failures['auth:signUp'];
+          const message = mock.failures['auth:signUp'].message; delete mock.failures['auth:signUp'];
           return { data: {}, error: { message } };
         }
         const u = { id: newId(), email };

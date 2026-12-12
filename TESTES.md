@@ -23,14 +23,17 @@ Os testes **nunca tocam no Supabase de verdade**: o app usa um banco falso em me
 |---|---|
 | `src/lib/constants.test.js` | Formatação de data e dinheiro, contagem de dias, listas fixas, exportação CSV |
 | `src/api/db.test.js` | Toda a camada de banco: login, cadastro, convites, CRUD de cada módulo, campos protegidos, cálculos do dashboard e dos relatórios |
-| `src/lib/importer.test.js` | Importação de extrato Nubank (cartão e conta), regras de categoria, Gemini (com resposta boa, ruim e fora do ar) |
+| `src/lib/extratos.test.js` | Leitura de extratos CSV/OFX de vários bancos (Nubank, Inter, Itaú, BB, Bradesco, Santander, Caixa, C6, Mercado Pago, XP, OFX de conta e cartão): acentos, separador, cabeçalho do banco, crédito/débito, C/D, parcela, saldo, datas e valores em vários formatos |
+| `src/lib/extratoPdf.test.js` | PDF do extrato da conta Nubank: colunas, virada de página, continuações, limpeza de CPF/CNPJ/agência e conferência com o resumo do PDF (validado também com 72 extratos reais, fora do repositório) |
+| `src/lib/importer.test.js` | Importação: vários arquivos de uma vez (ordem, arquivo ruim não derruba os outros, repetidos entre arquivos, avisos sem repetir, IA em blocos e sem perguntar duas vezes), gravação em blocos que retoma após falha sem duplicar, tipo (receita/despesa/transferência), forma de pagamento, categoria do banco, duplicadas, PDF/Excel com aviso, regras de categoria, Gemini (com resposta boa, ruim e fora do ar) |
+| `src/components/CartaoVisual.test.jsx` | Cálculos do cartão: dias até fechar/vencer, melhor dia de compra, fatura, limite, categorias, faturas anteriores, linha do cartão |
 | `src/lib/pdfGenerator.test.js` | PDF da Ordem de Serviço e do relatório do veículo, junção de anexos, anexo quebrado |
 | `src/lib/supabase.test.js` | Leitura das variáveis de ambiente, upload/remoção de arquivos |
 | `src/components/ui.test.jsx` | Componentes de tela e o hook `useApiList` |
 | `src/App.test.jsx` | As 15 páginas abrem sem erro, login obrigatório, menu por permissão, bloqueio de URL, tema, sair |
 | `src/pages/AuthPages.test.jsx` | Login, cadastro, convite, recuperar e redefinir senha |
 | `src/pages/ModulePages.test.jsx` | Fluxos de cada módulo: criar conta, importar extrato, estoque +/−, lista de compras, concluir limpeza, manutenção, PDF, documentos, patrimônio, aprovar membro, relatórios |
-| `supabase/tests/10_rls.test.sql` | Aplica todas as migrations e confere: cada casa só vê os próprios dados, itens "Individual" são privados, ninguém se promove nem troca de casa, pendente não vê nada antes de ser aprovado, cadastro/convite/novo membro pelas funções seguras, regras (CHECK), gatilhos e storage |
+| `supabase/tests/10_rls.test.sql` | Aplica todas as migrations e confere: cada casa só vê os próprios dados, itens "Individual" são privados, ninguém se promove nem troca de casa, pendente não vê nada antes de ser aprovado, cadastro/convite/novo membro pelas funções seguras, regras (CHECK), gatilhos, storage e importação sem lançamento em dobro (migration 017) |
 
 ## Bugs conhecidos (marcados nos testes)
 

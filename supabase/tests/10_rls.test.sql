@@ -143,6 +143,19 @@ select teste.ok('manutencoes tem as colunas titulo e descricao (migration 014)',
 select teste.ok('lista_compras tem colunas do histórico (migration 009)',
   (select count(*) = 3 from information_schema.columns where table_name = 'lista_compras' and column_name in ('data_planejada','arquivado','data_compra')));
 
+select teste.ok('cartão: final_numero só aceita 4 dígitos (migration 016)',
+  teste.linhas($$update cartoes set final_numero = '1234567812345678' where nome = 'Cartão A'$$) = -1
+  and teste.linhas($$update cartoes set final_numero = '12a4' where nome = 'Cartão A'$$) = -1
+  and teste.linhas($$update cartoes set final_numero = '4821' where nome = 'Cartão A'$$) = 1);
+select teste.ok('cartão: validade só aceita MM/AA (migration 016)',
+  teste.linhas($$update cartoes set validade = '13/30' where nome = 'Cartão A'$$) = -1
+  and teste.linhas($$update cartoes set validade = '08/31' where nome = 'Cartão A'$$) = 1);
+select teste.ok('cartão: acabamento só aceita padrao/gold/platinum/black/metal e começa como padrao (migration 016)',
+  teste.linhas($$update cartoes set acabamento = 'diamante' where nome = 'Cartão A'$$) = -1
+  and teste.linhas($$update cartoes set acabamento = 'platinum' where nome = 'Cartão A'$$) = 1
+  and teste.linhas($$update cartoes set acabamento = 'black', bandeira = 'Elo', linha = 'Ultravioleta' where nome = 'Cartão A'$$) = 1
+  and (select acabamento = 'padrao' and final_numero is null from cartoes where nome = 'Cartão A'));
+
 update estoque set quantidade = 5 where nome = 'Arroz A';
 select teste.ok('updated_at é atualizado sozinho ao editar',
   (select updated_at > created_at from estoque where nome = 'Arroz A'));
@@ -157,6 +170,24 @@ select teste.ok('A vê só as contas Gerais da casa A + as Individuais dele',
   and teste.conta($$select 1 from contas where descricao in ('Luz A','Pessoal do a1')$$) = 2);
 select teste.ok('A NÃO vê a conta Individual do outro morador', teste.conta($$select 1 from contas where descricao = 'Pessoal do a2'$$) = 0);
 select teste.ok('A NÃO vê contas da casa B', teste.conta($$select 1 from contas where descricao = 'Luz B'$$) = 0);
+-- Importação sem duplicadas (migration 017): o app grava com ON CONFLICT DO NOTHING.
+select teste.ok('importação: o mesmo lançamento (hash) não entra duas vezes na casa; o repetido é ignorado',
+  teste.depois(
+    $$insert into contas (household_id, descricao, categoria, vencimento, valor, hash_dedup) values
+        ('aaaaaaaa-0000-0000-0000-000000000000','Café','x','2026-01-01',7.5,'hash-1'),
+        ('aaaaaaaa-0000-0000-0000-000000000000','Pão','x','2026-01-01',5,'hash-2')$$,
+    $$with r as (insert into contas (household_id, descricao, categoria, vencimento, valor, hash_dedup) values
+        ('aaaaaaaa-0000-0000-0000-000000000000','Café','x','2026-01-01',7.5,'hash-1'),
+        ('aaaaaaaa-0000-0000-0000-000000000000','Leite','x','2026-01-01',6,'hash-3')
+        on conflict (household_id, hash_dedup) do nothing returning descricao)
+      select string_agg(descricao, ',') from r$$) = 'Leite');
+select teste.ok('importação: sem ON CONFLICT, o lançamento repetido é recusado',
+  teste.depois(
+    $$insert into contas (household_id, descricao, categoria, vencimento, hash_dedup) values ('aaaaaaaa-0000-0000-0000-000000000000','Café','x','2026-01-01','hash-9')$$,
+    $$select count(*)::text from (select teste.linhas('insert into contas (household_id, descricao, categoria, vencimento, hash_dedup) values (''aaaaaaaa-0000-0000-0000-000000000000'',''Café'',''x'',''2026-01-01'',''hash-9'')') as n) x where n = -1$$) = '1');
+select teste.ok('importação: contas lançadas à mão (sem hash) continuam podendo se repetir',
+  teste.linhas($$insert into contas (household_id, descricao, categoria, vencimento) values
+    ('aaaaaaaa-0000-0000-0000-000000000000','Igual','x','2026-01-01'), ('aaaaaaaa-0000-0000-0000-000000000000','Igual','x','2026-01-01')$$) = 2);
 select teste.ok('A NÃO vê investimento Individual do outro morador', teste.conta('select 1 from investimentos') = 0);
 select teste.ok('cartões: só os da casa A', teste.conta('select 1 from cartoes') = 1);
 select teste.ok('estoque: só da casa A', teste.conta('select 1 from estoque') = 1);

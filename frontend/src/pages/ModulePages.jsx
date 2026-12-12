@@ -2,16 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Search, CheckCircle2, Circle, DollarSign, Clock, AlertTriangle, Package, ShoppingCart, Apple, Check, Sparkles, Car, Wrench, Shield, FileText, Award, Users, Phone, Mail, BarChart3, Download, MapPin, Receipt, Link as LinkIcon, CreditCard, PieChart as PieChartIcon } from 'lucide-react';
 import { contasApi, cartoesApi, investimentosApi, estoqueApi, comprasApi, limpezaApi, veiculosApi, documentosApi, patrimonioApi, authApi, dashboardApi } from '../api/db';
 import { supabase } from '../lib/supabase';
-import { processarExtratoCSV } from '../lib/importer';
+import { processarVariosExtratos, salvarTransacoesImportadas } from '../lib/importer';
 import { useApiList } from '../hooks/useApiList';
 import { useFamilia } from '../context/contexts';
 import { useAuth } from '../context/AuthContext';
 import { InvestimentosView } from './InvestimentosView';
 import { DashboardContasView } from './DashboardContasView';
+import { CartaoVisual, CartaoDetalhes, resumoCartao } from '../components/CartaoVisual';
 
 import { Card, SectionHeader, Btn, Input, Select, SelectWithCustom, Field, Modal, TextArea, Badge, IconBtn, EmptyState, Metric, ProgressBar, Avatar, LoadingScreen, ErrorBanner, FileUploader, MultiFileUploader } from '../components/ui';
 import { generateVehicleReport, generateOSReport } from '../lib/pdfGenerator';
-import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, VISIBILIDADE_OPCOES, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
+import { CONTA_CATEGORIAS, RECEITA_CATEGORIAS, ESTOQUE_CATEGORIAS, ESTOQUE_LOCAIS, LIMPEZA_AMBIENTES, LIMPEZA_FREQ, LIMPEZA_PRIORIDADES, VEICULO_CATEGORIAS, DOC_CATEGORIAS, BEM_CATEGORIAS, COMPRA_UNIDADES, MERCADO_CATEGORIAS, PERMISSOES, FEIRA_ITENS, CAR_BRANDS, CARTOES_BANCOS, CARTOES_BANDEIRAS, CARTOES_ACABAMENTOS, VISIBILIDADE_OPCOES, fmtMoney, fmtDate, todayStr, addDays, daysUntil, downloadCSV } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, LineChart, Line } from 'recharts';
 
 const COLORS = ['#D32F2F','#1565C0','#2E7D32','#B8740A','#6A4C93','#00897B'];
@@ -319,6 +320,7 @@ export function ContasPage() {
 
       {activeTab === 'cartoes' && (
         <CartoesView 
+          familia={familia}
           cartoes={cartoes.filter(c => visao === 'Geral' ? c.visibilidade === 'Geral' || !c.visibilidade : c.visibilidade === 'Individual')} 
           contas={contas} 
           saving={savingCartao} 
@@ -352,7 +354,7 @@ export function ContasPage() {
         </Modal>
       )}
       {importModalOpen && (
-        <Modal title="Importar Extrato Bancário" onClose={() => setImportModalOpen(false)} width={importModalStep === 1 ? 780 : importModalStep === 2 ? 1160 : 520}>
+        <Modal title="Importar Extrato Bancário" onClose={() => { if (importModalStep === 2 && !confirm('Fechar sem salvar? As transações analisadas serão descartadas.')) return; setImportModalOpen(false); }} width={importModalStep === 1 ? 780 : importModalStep === 2 ? 1160 : 520}>
           <ImportExtratoForm
             onStepChange={setImportModalStep}
             familia={familia}
@@ -576,7 +578,9 @@ const DynamicSelect = ({ value, onChange, options, style }) => {
 };
 
 function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClose, onStepChange }) {
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [progresso, setProgresso] = useState(null); // { texto } enquanto lê ou salva
+  const [limiteLinhas, setLimiteLinhas] = useState(200);
   const [defaultResponsavel, setDefaultResponsavel] = useState('');
   const [defaultCartao, setDefaultCartao] = useState('');
   const [defaultVisibilidade, setDefaultVisibilidade] = useState('Geral');
@@ -723,9 +727,9 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
   };
 
   const handleFileChange = async (e) => {
-    const selectedFile = e.target.files[0];
-    if (!selectedFile) return;
-    setFile(selectedFile);
+    const escolhidos = Array.from(e.target.files || []);
+    if (!escolhidos.length) return;
+    setFiles(escolhidos);
     setErrorFile('');
   };
 
@@ -733,51 +737,81 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
     setSaving(true);
     setErrorFile('');
     try {
-      const transacoesSelecionadas = preview.transacoes.filter(t => t.selected !== false);
-      if (transacoesSelecionadas.length === 0) {
+      // Já salvas numa tentativa anterior ficam de fora: clicar de novo só continua de onde parou.
+      const pendentes = preview.transacoes.filter(t => t.selected !== false && !t.salva);
+      const jaSalvas = preview.transacoes.filter(t => t.salva).length;
+      if (pendentes.length === 0 && jaSalvas === 0) {
         throw new Error('Nenhuma transação selecionada para importação.');
       }
-      
-      // "selected" e "justificativa" são só da tela de prévia; a tabela contas não tem essas colunas.
-      const linhas = transacoesSelecionadas.map(({ selected, justificativa, ...t }) => t);
-      const { error } = await supabase.from('contas').insert(linhas);
-      if (error) throw error;
-      
-      if (preview.importacao_id) {
-        await supabase.from('importacoes').update({
-          status: 'concluido',
-          total_lancamentos: transacoesSelecionadas.length
-        }).eq('id', preview.importacao_id);
+
+      const r = await salvarTransacoesImportadas(pendentes, {
+        onProgresso: (feitas, total) => setProgresso({ texto: `Salvando ${feitas} de ${total}...` }),
+      });
+      // Marca como salvas só as linhas enviadas (a cópia repetida de outro arquivo tem o mesmo hash, mas não foi enviada).
+      const salvas = new Set(r.hashesSalvos);
+      const enviadas = new Set(pendentes);
+      const transacoes = preview.transacoes.map(t => (enviadas.has(t) && salvas.has(t.hash_dedup) ? { ...t, salva: true, selected: false } : t));
+      const totalSalvas = transacoes.filter(t => t.salva).length;
+
+      if (r.erro) {
+        setPreview(p => ({ ...p, transacoes, novasAntes: (p.novasAntes || 0) + r.inseridas }));
+        throw new Error(`Foram salvas ${totalSalvas} de ${totalSalvas + pendentes.length - r.hashesSalvos.length}. O restante não foi perdido: clique em "Confirmar e Salvar" de novo para continuar (o que já foi salvo não é gravado duas vezes). Detalhe: ${r.erro}`);
       }
-      
+
+      // Fecha o registro de cada arquivo importado
+      const porImportacao = {};
+      transacoes.filter(t => t.salva && t.importacao_id).forEach(t => { porImportacao[t.importacao_id] = (porImportacao[t.importacao_id] || 0) + 1; });
+      for (const [id, total] of Object.entries(porImportacao)) {
+        await supabase.from('importacoes').update({ status: 'concluido', total_lancamentos: total }).eq('id', id);
+      }
+
+      // "novas" = gravadas de fato; o que o banco já tinha (mesmo lançamento) aparece à parte.
+      const novasAgora = r.inseridas + (preview.novasAntes || 0);
+      setPreview(p => ({ ...p, transacoes, importadas: novasAgora, jaExistiam: totalSalvas - novasAgora }));
       setStep(3);
     } catch (e) {
       setErrorFile(e.message);
     } finally {
       setSaving(false);
+      setProgresso(null);
     }
   };
 
   const handleAnalisar = async () => {
-    if (!file) {
+    if (!files.length) {
       setErrorFile('Por favor, selecione um arquivo primeiro.');
       return;
     }
     setLoadingFile(true);
     setErrorFile('');
     try {
-      const json = await processarExtratoCSV(file, familia[0]?.household_id, defaultResponsavel, defaultVisibilidade, defaultCartao);
-
-      setPreview({
-        transacoes: json.transacoes,
-        duplicados: json.duplicados,
-        importacao_id: json.importacao_id
+      const json = await processarVariosExtratos(files, familia[0]?.household_id, defaultResponsavel, defaultVisibilidade, defaultCartao, contasExistentes || [], {
+        onProgresso: ({ atual, total, nome }) => setProgresso({ texto: total > 1 ? `Lendo ${atual} de ${total}: ${nome}` : `Lendo ${nome}...` }),
       });
-      setStep(json.transacoes.length > 0 ? 2 : 3);
+      const comErro = json.arquivos.filter(a => !a.ok);
+      if (json.transacoes.length === 0) {
+        setErrorFile(comErro.length
+          ? comErro.map(a => (files.length > 1 ? `${a.nome}: ${a.erro}` : a.erro)).join('\n')
+          : 'Nenhum lançamento encontrado neste arquivo. Confira se o período exportado tem movimentações.');
+        return;
+      }
+      if (json.avisos.length) json.avisos.forEach(msg => alert(msg)); // uma vez só, mesmo com vários arquivos
+
+      const primeiro = json.arquivos.find(a => a.ok);
+      setLimiteLinhas(200);
+      setPreview({
+        // O que já está cadastrado (ou veio repetido em outro arquivo) vem desmarcado, com o aviso.
+        transacoes: json.transacoes.map(t => ({ ...t, selected: !t.duplicada, justificativa: t.duplicada ? '⚠️ Já existe no sistema ou em outro arquivo' : undefined })),
+        duplicados: json.duplicados,
+        arquivos: json.arquivos,
+        formato: json.arquivos.length === 1 ? primeiro.formato : null,
+      });
+      setStep(2);
     } catch (err) {
       setErrorFile(err.message || 'Erro ao processar arquivo.');
     } finally {
       setLoadingFile(false);
+      setProgresso(null);
     }
   };
 
@@ -792,7 +826,7 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
       {step === 1 ? (
         <>
           <div style={{ fontSize: 13.5, color: 'var(--sm-text-soft)', marginBottom: 4 }}>
-            Envie o arquivo do seu extrato bancário nos formatos **PDF** ou **CSV**. Nosso sistema irá ler e analisar o arquivo, extraindo as transações e sugerindo a melhor categoria e responsável automaticamente.
+            Envie o extrato ou a fatura exportados pelo banco em <strong>CSV</strong> ou <strong>OFX</strong> (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Santander, Caixa, C6, Mercado Pago, XP e outros), ou o <strong>PDF do extrato da conta Nubank</strong>. O sistema reconhece o formato, separa entradas e saídas e sugere a categoria de cada lançamento.
           </div>
           {errorFile && <ErrorBanner message={errorFile} />}
           
@@ -839,7 +873,8 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
             }}>
               <input
                 type="file"
-                accept=".pdf,.csv"
+                accept=".csv,.ofx,.txt,.pdf"
+                multiple
                 onChange={handleFileChange}
                 style={{
                   position: 'absolute',
@@ -853,19 +888,20 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                 <Download size={28} style={{ color: 'var(--sm-text-soft)' }} />
                 <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--sm-text)' }}>
-                  {file ? file.name : 'Clique para buscar ou arraste o arquivo aqui'}
+                  {files.length === 0 ? 'Clique para buscar ou arraste os arquivos aqui' : files.length === 1 ? files[0].name : `${files.length} arquivos selecionados`}
                 </span>
                 <span style={{ fontSize: 11.5, color: 'var(--sm-text-faint)' }}>
-                  Apenas arquivos nos formatos .pdf ou .csv
+                  Um ou vários arquivos .csv ou .ofx do banco, ou PDFs da conta Nubank (ex.: todos os meses de uma vez)
                 </span>
               </div>
             </div>
           </Field>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+            {progresso && <span data-testid="progresso-importacao" style={{ fontSize: 13, color: 'var(--sm-text-soft)', alignSelf: 'center', marginRight: 'auto' }}>{progresso.texto}</span>}
             <Btn variant="secondary" onClick={onClose} disabled={loadingFile}>Cancelar</Btn>
-            <Btn onClick={handleAnalisar} disabled={!file || loadingFile}>
-              {loadingFile ? 'Analisando...' : 'Analisar Arquivo'}
+            <Btn onClick={handleAnalisar} disabled={!files.length || loadingFile}>
+              {loadingFile ? 'Analisando...' : files.length > 1 ? `Analisar ${files.length} Arquivos` : 'Analisar Arquivo'}
             </Btn>
           </div>
         </>
@@ -876,6 +912,40 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
             <p style={{ color: 'var(--sm-text-soft)', fontSize: 14 }}>
               A Inteligência Artificial classificou as transações. Você pode ajustar as categorias ou remover as duplicadas que não deseja importar.
             </p>
+            {preview.formato && (
+              <p data-testid="formato-extrato" style={{ color: 'var(--sm-text-soft)', fontSize: 13, marginTop: 6 }}>
+                Formato reconhecido: <strong>{preview.formato.banco || `${preview.formato.tipo.toUpperCase()} genérico`}</strong>
+                {' · '}{preview.formato.ehCartao ? 'fatura de cartão' : 'extrato de conta'}
+                {' · '}{preview.transacoes.length} lançamentos
+                {preview.duplicados > 0 && <> · <strong>{preview.duplicados}</strong> já existiam e ficaram desmarcados</>}
+              </p>
+            )}
+            {preview.arquivos?.length > 1 && (
+              <div data-testid="arquivos-extrato" style={{ marginTop: 8, fontSize: 13, color: 'var(--sm-text-soft)', maxHeight: 150, overflowY: 'auto', border: '1px solid var(--sm-border)', borderRadius: 8, padding: '8px 12px' }}>
+                <div style={{ marginBottom: 4 }}>
+                  <strong>{preview.arquivos.filter(a => a.ok).length}</strong> de {preview.arquivos.length} arquivos lidos
+                  {' · '}{preview.transacoes.length} lançamentos
+                  {preview.duplicados > 0 && <> · <strong>{preview.duplicados}</strong> repetidos ficaram desmarcados</>}
+                </div>
+                {preview.arquivos.map(a => (
+                  <div key={a.nome} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '2px 0', color: a.ok ? 'inherit' : 'var(--sm-red)' }}>
+                    <span>{a.ok ? '✓' : '✗'} {a.nome}</span>
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      {a.ok
+                        ? <>{a.formato?.banco || a.formato?.tipo?.toUpperCase()} · {a.total} lanç.{a.formato?.conferencia?.ok === true ? ' · conferido' : a.formato?.conferencia?.ok === false ? ' · ⚠️ não bate com o resumo' : ''}</>
+                        : a.erro}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {preview.formato?.conferencia?.ok !== undefined && (
+              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: preview.formato.conferencia.ok ? 'var(--sm-green, #16a34a)' : 'var(--sm-red)' }}>
+                {preview.formato.conferencia.ok
+                  ? <>✓ Conferido com o resumo do extrato: entradas {fmtMoney(preview.formato.conferencia.somaEntradas)} e saídas {fmtMoney(preview.formato.conferencia.somaSaidas)} batem com o PDF.</>
+                  : <>⚠️ A soma lida (entradas {fmtMoney(preview.formato.conferencia.somaEntradas)}, saídas {fmtMoney(preview.formato.conferencia.somaSaidas)}) não bate com o resumo do PDF (entradas {fmtMoney(Math.abs(preview.formato.conferencia.entradas))}, saídas {fmtMoney(Math.abs(preview.formato.conferencia.saidas))}). Confira antes de salvar.</>}
+              </p>
+            )}
           </div>
           
           <div style={{ maxHeight: 600, overflowY: 'auto', border: '1px solid var(--sm-border)', borderRadius: 8 }}>
@@ -903,13 +973,16 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
                 </tr>
               </thead>
               <tbody>
-                {preview.transacoes?.map((t, idx) => (
+                {preview.transacoes?.slice(0, limiteLinhas).map((t, idx) => (
                   <tr key={idx} style={{ borderBottom: '1px solid var(--sm-border)', opacity: t.selected === false ? 0.5 : 1 }} className="table-row-hover">
                     <td style={{ padding: '14px 16px', textAlign: 'center' }}>
                       <input 
                         type="checkbox" 
                         style={{ cursor: 'pointer', width: 16, height: 16 }}
-                        checked={t.selected !== false} 
+ 
+                        checked={t.selected !== false && !t.salva} 
+                        disabled={!!t.salva}
+                        aria-label={`Importar ${t.descricao}`}
                         onChange={e => { 
                           const novas = [...preview.transacoes]; 
                           novas[idx].selected = e.target.checked; 
@@ -918,7 +991,14 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
                       />
                     </td>
                     <td style={{ padding: '14px 16px', fontSize: 14, color: 'var(--sm-text)', whiteSpace: 'nowrap' }}>{fmtDate(t.vencimento)}</td>
-                    <td style={{ padding: '14px 16px', fontSize: 14, color: 'var(--sm-text)' }}>{t.descricao}</td>
+                    <td style={{ padding: '14px 16px', fontSize: 14, color: 'var(--sm-text)' }}>
+                      {t.descricao}
+                      {(t.salva || t.justificativa) && (
+                        <div style={{ fontSize: 12, color: t.salva ? 'var(--sm-green, #16a34a)' : 'var(--sm-text-soft)', marginTop: 2 }}>
+                          {t.salva ? '✓ Salva' : t.justificativa}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ padding: '14px 16px' }}>
                       <DynamicSelect
                         value={t.tipo_transacao || 'despesa'}
@@ -991,12 +1071,21 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
                 ))}
               </tbody>
             </table>
+            {preview.transacoes?.length > limiteLinhas && (
+              <div style={{ textAlign: 'center', padding: 12 }}>
+                <Btn variant="secondary" onClick={() => setLimiteLinhas(n => n + 500)}>
+                  Mostrar mais ({preview.transacoes.length - limiteLinhas} restantes)
+                </Btn>
+              </div>
+            )}
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16 }}>
-            <Btn variant="secondary" onClick={() => setStep(1)}>Voltar</Btn>
+          {errorFile && <div style={{ marginTop: 12 }}><ErrorBanner message={errorFile} /></div>}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 16 }}>
+            <Btn variant="secondary" onClick={() => setStep(1)} disabled={saving}>Voltar</Btn>
+            {progresso && <span style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>{progresso.texto}</span>}
             <Btn onClick={handleImportarTudo} disabled={saving}>
-              {saving ? 'Salvando...' : 'Confirmar e Salvar Transações'}
+              {saving ? 'Salvando...' : `Confirmar e Salvar Transações (${preview.transacoes?.filter(t => t.selected !== false && !t.salva).length || 0})`}
             </Btn>
           </div>
         </>
@@ -1005,7 +1094,8 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
           <h3 style={{ fontSize: 20, marginBottom: 8, color: 'var(--sm-text)' }}>Importação Concluída!</h3>
           <p style={{ color: 'var(--sm-text-soft)', marginBottom: 24, fontSize: 14 }}>
             Sincronizamos seu extrato com sucesso.<br/>
-            <strong>{preview.transacoes?.length || 0}</strong> novas transações foram adicionadas.
+            <strong>{preview.importadas ?? 0}</strong> novas transações foram adicionadas.
+            {preview.jaExistiam > 0 && <><br/>{preview.jaExistiam} já estavam cadastradas e não foram repetidas.</>}
           </p>
           <Btn onClick={handleConfirm}>Voltar para Contas</Btn>
         </div>
@@ -1015,17 +1105,23 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
 }
 
 function CartaoForm({ cartao, saving, actionError, onSave, onClose }) {
-  const [form, setForm] = useState(cartao ? { ...cartao } : { nome: '', banco: CARTOES_BANCOS[0].nome, limite: '', dia_vencimento: 10, dia_fechamento: 1, visibilidade: 'Geral' });
+  const [form, setForm] = useState(cartao ? { ...cartao } : { nome: '', banco: CARTOES_BANCOS[0].nome, limite: '', dia_vencimento: 10, dia_fechamento: 1, visibilidade: 'Geral', final_numero: '', validade: '', acabamento: 'padrao', bandeira: '', linha: '' });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const bancoForm = CARTOES_BANCOS.find(b => b.nome === form.banco);
+  const linhaForm = bancoForm?.linhas?.find(l => l.nome === form.linha);
   
   return (
-    <form onSubmit={e => { e.preventDefault(); onSave({ ...form, limite: Number(form.limite) }); }} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <form onSubmit={e => { e.preventDefault(); onSave({ ...form, limite: Number(form.limite), final_numero: form.final_numero || null, validade: form.validade || null, acabamento: form.acabamento || 'padrao', bandeira: form.bandeira || null, linha: form.linha || null }); }} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {actionError && <ErrorBanner error={actionError} />}
       <Field label="Nome ou Apelido do Cartão"><Input required value={form.nome} onChange={e => set('nome', e.target.value)} placeholder="Ex: Nubank Principal" /></Field>
       <div className="grid-2">
         <Field label="Banco Emissor">
-          <Select value={form.banco} onChange={e => set('banco', e.target.value)}>
-            {CARTOES_BANCOS.map(b => <option key={b.nome} value={b.nome}>{b.nome}</option>)}
+          <Select value={form.banco} onChange={e => setForm(f => ({ ...f, banco: e.target.value, linha: '' }))}>
+            {['Brasil', 'Exterior', 'Outro'].map(pais => (
+              <optgroup key={pais} label={pais}>
+                {CARTOES_BANCOS.filter(b => b.pais === pais).map(b => <option key={b.nome} value={b.nome}>{b.nome}</option>)}
+              </optgroup>
+            ))}
           </Select>
         </Field>
         <Field label="Limite (R$)"><Input required type="number" step="0.01" min="0" value={form.limite} onChange={e => set('limite', e.target.value)} /></Field>
@@ -1033,6 +1129,37 @@ function CartaoForm({ cartao, saving, actionError, onSave, onClose }) {
       <div className="grid-2">
         <Field label="Dia do Vencimento"><Input required type="number" min="1" max="31" value={form.dia_vencimento} onChange={e => set('dia_vencimento', Number(e.target.value))} /></Field>
         <Field label="Dia do Fechamento"><Input required type="number" min="1" max="31" value={form.dia_fechamento} onChange={e => set('dia_fechamento', Number(e.target.value))} /></Field>
+      </div>
+      {bancoForm?.linhas && (
+        <Field label="Linha do cartão">
+          <Select
+            value={form.linha || ''}
+            onChange={e => {
+              const l = bancoForm.linhas.find(x => x.nome === e.target.value);
+              setForm(f => ({ ...f, linha: e.target.value, bandeira: '', acabamento: l?.acabamento || 'padrao' }));
+            }}
+          >
+            <option value="">Outra / não sei</option>
+            {bancoForm.linhas.map(l => <option key={l.nome} value={l.nome}>{l.nome} · {l.bandeira}</option>)}
+          </Select>
+        </Field>
+      )}
+      <div className="grid-2">
+        <Field label="Final do cartão (4 dígitos)"><Input value={form.final_numero || ''} onChange={e => set('final_numero', e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" pattern="[0-9]{4}" title="Só os 4 últimos dígitos" placeholder="4821" /></Field>
+        <Field label="Validade (MM/AA)"><Input value={form.validade || ''} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 4); set('validade', d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d); }} pattern="(0[1-9]|1[0-2])/[0-9]{2}" title="Mês/ano, ex.: 08/31" placeholder="08/31" /></Field>
+      </div>
+      <div className="grid-2">
+        <Field label="Bandeira">
+          <Select value={form.bandeira || ''} onChange={e => set('bandeira', e.target.value)}>
+            <option value="">Padrão ({linhaForm?.bandeira || (bancoForm || CARTOES_BANCOS[CARTOES_BANCOS.length - 1]).bandeira})</option>
+            {CARTOES_BANDEIRAS.map(b => <option key={b} value={b}>{b}</option>)}
+          </Select>
+        </Field>
+        <Field label="Acabamento">
+          <Select value={form.acabamento || 'padrao'} onChange={e => set('acabamento', e.target.value)}>
+            {CARTOES_ACABAMENTOS.map(a => <option key={a.valor} value={a.valor}>{a.nome}</option>)}
+          </Select>
+        </Field>
       </div>
       <Field label="Visibilidade"><Select value={form.visibilidade || 'Geral'} onChange={e => set('visibilidade', e.target.value)}>{VISIBILIDADE_OPCOES.map(v => <option key={v}>{v}</option>)}</Select></Field>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -1043,82 +1170,70 @@ function CartaoForm({ cartao, saving, actionError, onSave, onClose }) {
   );
 }
 
-function CartoesView({ cartoes, contas, saving, actionError, save, remove, onPagarFatura }) {
+function CartoesView({ cartoes, contas, familia = [], saving, actionError, save, remove, onPagarFatura }) {
   const [modal, setModal] = useState(null);
+  const [detalheId, setDetalheId] = useState(null);
 
   const handleSave = async (payload) => {
     const ok = await save(payload, modal?.id);
     if (ok) setModal(null);
   };
 
-  const getFaturaAtual = (cartaoId) => {
-    return contas.filter(c => c.cartao_id === cartaoId && c.status !== 'paga').reduce((sum, c) => sum + Number(c.valor), 0);
-  };
+  const titularDe = (c) => familia.find(f => f.id === c.user_id)?.nome || '';
+  const detalhe = cartoes.find(c => c.id === detalheId);
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+        <span style={{ fontSize: 13, color: 'var(--sm-text-soft)' }}>{cartoes.length > 0 ? 'Clique no cartão para ver o verso.' : ''}</span>
         <Btn icon={Plus} onClick={() => setModal({})}>Novo Cartão</Btn>
       </div>
-      
+
       {cartoes.length === 0 ? <EmptyState icon={CreditCard} title="Nenhum cartão cadastrado" /> : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
-          {cartoes.map(c => {
-            const bancoInfo = CARTOES_BANCOS.find(b => b.nome === c.banco) || CARTOES_BANCOS[CARTOES_BANCOS.length - 1];
-            const faturaAtual = getFaturaAtual(c.id);
-            const limiteDisponivel = Math.max(0, Number(c.limite) - faturaAtual);
-            const pct = Math.min(100, (faturaAtual / (Number(c.limite) || 1)) * 100);
-            
-            return (
-              <Card key={c.id} style={{ position: 'relative', overflow: 'hidden', padding: 0, border: 'none', background: `linear-gradient(135deg, ${bancoInfo.cor} 0%, ${bancoInfo.cor}dd 100%)`, color: bancoInfo.textoDark ? '#000' : '#fff', boxShadow: '0 8px 16px rgba(0,0,0,0.1)' }}>
-                <div style={{ padding: 20 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
-                    <div style={{ fontWeight: 700, fontSize: 18, letterSpacing: 0.5, flex: 1, paddingRight: 8 }}>{c.nome}</div>
-                    <div style={{ display: 'flex', gap: 4, opacity: 0.8 }}>
-                      <button onClick={() => setModal(c)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 4 }}><Edit2 size={16} /></button>
-                      <button onClick={() => remove(c.id)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 4 }}><Trash2 size={16} /></button>
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 20 }}>
+            {cartoes.map(c => {
+              const r = resumoCartao(c, contas);
+              return (
+                <div key={c.id}>
+                  <CartaoVisual
+                    cartao={c}
+                    titular={titularDe(c)}
+                    disponivel={r.disponivel}
+                    selecionado={detalheId === c.id}
+                    onVerDetalhes={() => setDetalheId(c.id)}
+                  />
+                  <div style={{ marginTop: 10, fontSize: 12, color: 'var(--sm-text-soft)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <span>Fatura atual</span>
+                      <span style={{ color: 'var(--sm-text)', fontWeight: 700, fontSize: 15 }}>{fmtMoney(r.fatura)}</span>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 3, background: 'var(--sm-surface)', overflow: 'hidden', margin: '6px 0' }}>
+                      <div style={{ height: '100%', width: `${r.pctUsado}%`, background: r.pctUsado > 75 ? 'var(--sm-red)' : (CARTOES_BANCOS.find(b => b.nome === c.banco)?.cor || '#6B7280') }} />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Disp. {fmtMoney(r.disponivel)}</span>
+                      <span>Vence dia {c.dia_vencimento}</span>
                     </div>
                   </div>
-                  
-                  <div style={{ marginBottom: 20 }}>
-                    <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 2 }}>Fatura Atual</div>
-                    <div style={{ fontSize: 28, fontWeight: 800 }}>{fmtMoney(faturaAtual)}</div>
-                  </div>
-                  
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, opacity: 0.9, marginBottom: 6 }}>
-                      <span>Limite Disp. {fmtMoney(limiteDisponivel)}</span>
-                      <span>Total {fmtMoney(c.limite)}</span>
-                    </div>
-                    <div style={{ height: 6, background: 'rgba(255,255,255,0.3)', borderRadius: 3, overflow: 'hidden' }}>
-                      <div style={{ height: '100%', background: bancoInfo.textoDark ? '#000' : '#fff', width: `${pct}%`, borderRadius: 3 }}></div>
-                    </div>
-                  </div>
-                  
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 16 }}>
-                    <div style={{ fontSize: 12, opacity: 0.8, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span>Vencimento dia {c.dia_vencimento}</span>
-                      <span>Fechamento dia {c.dia_fechamento}</span>
-                    </div>
-                    <div style={{ fontSize: 14, opacity: 0.9, fontWeight: 700, letterSpacing: 0.5, fontStyle: 'italic' }}>
-                      {bancoInfo.bandeira}
-                    </div>
-                  </div>
-                  
-                  {faturaAtual > 0 && (
-                    <div style={{ marginTop: 20 }}>
-                      <Btn variant="primary" style={{ width: '100%', background: 'rgba(255,255,255,0.2)', border: 'none', color: 'inherit' }} onClick={() => onPagarFatura && onPagarFatura(c.id)}>
-                        Pagar Fatura Atual
-                      </Btn>
-                    </div>
-                  )}
                 </div>
-              </Card>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+
+          {detalhe && (
+            <CartaoDetalhes
+              cartao={detalhe}
+              resumo={resumoCartao(detalhe, contas)}
+              onPagarFatura={() => onPagarFatura && onPagarFatura(detalhe.id)}
+              onEditar={() => setModal(detalhe)}
+              onExcluir={() => { remove(detalhe.id); setDetalheId(null); }}
+              onFechar={() => setDetalheId(null)}
+            />
+          )}
+        </>
       )}
-      
+
       {modal !== null && (
         <Modal title={modal.id ? 'Editar Cartão' : 'Novo Cartão'} onClose={() => setModal(null)}>
           <CartaoForm cartao={modal.id ? modal : null} saving={saving} actionError={actionError} onSave={handleSave} onClose={() => setModal(null)} />

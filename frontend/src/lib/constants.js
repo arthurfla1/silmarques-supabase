@@ -62,18 +62,142 @@ export const CAR_BRANDS = {
   'Mini': ['Mini Cooper','Mini Countryman'],
   'Outra': ['Outro modelo'],
 };
+// Cores aproximadas da marca de cada emissor (só a cor; nada de logo ou arte do cartão).
+// "bandeira" é a padrão do banco; cada cartão pode escolher outra (coluna cartoes.bandeira).
+// "linhas" vão do cartão mais simples ao mais caro do banco (pesquisado em dez/2026; os bancos mudam isso).
+// Cada linha sugere a bandeira e, quando faz sentido, um acabamento ou uma cor própria.
+// "Outro" precisa continuar por último: é o padrão quando o banco não está na lista.
 export const CARTOES_BANCOS = [
-  { nome: 'Nubank', cor: '#8A05BE', bandeira: 'Mastercard' },
-  { nome: 'Banco do Brasil', cor: '#FCE700', bandeira: 'Ourocard', textoDark: true },
-  { nome: 'Itaú', cor: '#EC7000', bandeira: 'Mastercard' },
-  { nome: 'C6 Bank', cor: '#242424', bandeira: 'Mastercard' },
-  { nome: 'Bradesco', cor: '#CC092F', bandeira: 'Visa' },
-  { nome: 'Santander', cor: '#EC0000', bandeira: 'Mastercard' },
-  { nome: 'Caixa', cor: '#005CA9', bandeira: 'Visa' },
-  { nome: 'Inter', cor: '#FF7A00', bandeira: 'Mastercard' },
-  { nome: 'XP', cor: '#000000', bandeira: 'Visa Infinite' },
-  { nome: 'BTG Pactual', cor: '#002B49', bandeira: 'Mastercard Black' },
-  { nome: 'Outro', cor: '#6B7280', bandeira: 'Outra' }
+  // Brasil
+  { nome: 'Nubank', cor: '#8A05BE', bandeira: 'Mastercard', pais: 'Brasil',
+    linhas: [
+    { nome: 'Gold', bandeira: 'Mastercard Gold' },
+    { nome: 'Platinum', bandeira: 'Mastercard Platinum' },
+    { nome: 'Croma', bandeira: 'Mastercard' },
+    { nome: 'Ultravioleta', bandeira: 'Mastercard Black', cor: '#2E0A45', acabamento: 'metal' },
+  ] },
+  { nome: 'Itaú', cor: '#EC7000', bandeira: 'Mastercard', pais: 'Brasil',
+    linhas: [
+    { nome: 'Click', bandeira: 'Mastercard' },
+    { nome: 'Platinum', bandeira: 'Mastercard Platinum' },
+    { nome: 'Uniclass Black', bandeira: 'Mastercard Black', cor: '#1B2A4A' },
+    { nome: 'Uniclass Infinite', bandeira: 'Visa Infinite', cor: '#1B2A4A' },
+    { nome: 'Personnalité Black', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'The One', bandeira: 'Mastercard Black', acabamento: 'metal' },
+    { nome: 'World Legend', bandeira: 'Mastercard World Legend', acabamento: 'black' },
+  ] },
+  { nome: 'Bradesco', cor: '#CC092F', bandeira: 'Visa', pais: 'Brasil',
+    linhas: [
+    { nome: 'Neo', bandeira: 'Visa' },
+    { nome: 'Amazon Prime', bandeira: 'Mastercard Platinum' },
+    { nome: 'Visa Infinite', bandeira: 'Visa Infinite', acabamento: 'black' },
+    { nome: 'Mastercard Black', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'Elo Nanquim', bandeira: 'Elo Nanquim', acabamento: 'black' },
+    { nome: 'Elo Diners Club', bandeira: 'Elo Diners Club', acabamento: 'black' },
+    { nome: 'Principal', bandeira: 'Visa Infinite', acabamento: 'black' },
+    { nome: 'Aeternum', bandeira: 'Visa Infinite', cor: '#2B211A', acabamento: 'metal' },
+  ] },
+  { nome: 'Banco do Brasil', cor: '#FCE700', bandeira: 'Ourocard', textoDark: true, pais: 'Brasil',
+    linhas: [
+    { nome: 'Ourocard Elo Mais', bandeira: 'Elo Mais' },
+    { nome: 'Ourocard Elo Grafite', bandeira: 'Elo Grafite', cor: '#3A3D42' },
+    { nome: 'Ourocard Platinum', bandeira: 'Visa Platinum', acabamento: 'platinum' },
+    { nome: 'Ourocard Elo Nanquim', bandeira: 'Elo Nanquim', acabamento: 'black' },
+    { nome: 'Ourocard Black', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'Ourocard Infinite', bandeira: 'Visa Infinite', acabamento: 'black' },
+    { nome: 'Ourocard Elo Diners Club', bandeira: 'Elo Diners Club', acabamento: 'black' },
+    { nome: 'Altus', bandeira: 'Visa Infinite', acabamento: 'metal' },
+  ] },
+  { nome: 'Caixa', cor: '#005CA9', bandeira: 'Visa', pais: 'Brasil',
+    linhas: [
+    { nome: 'Caixa Sim', bandeira: 'Visa' },
+    { nome: 'Elo Mais', bandeira: 'Elo Mais' },
+    { nome: 'Gold', bandeira: 'Visa Gold', acabamento: 'gold' },
+    { nome: 'Elo Grafite', bandeira: 'Elo Grafite', cor: '#3A3D42' },
+    { nome: 'Platinum', bandeira: 'Visa Platinum', acabamento: 'platinum' },
+    { nome: 'Elo Nanquim', bandeira: 'Elo Nanquim', acabamento: 'black' },
+    { nome: 'Visa Infinite', bandeira: 'Visa Infinite', acabamento: 'black' },
+    { nome: 'Elo Diners Club', bandeira: 'Elo Diners Club', acabamento: 'black' },
+    { nome: 'Ícone', bandeira: 'Visa Infinite', acabamento: 'metal' },
+  ] },
+  { nome: 'Santander', cor: '#EC0000', bandeira: 'Mastercard', pais: 'Brasil',
+    linhas: [
+    { nome: 'Free', bandeira: 'Mastercard' },
+    { nome: 'SX', bandeira: 'Visa' },
+    { nome: 'Elite', bandeira: 'Visa Signature' },
+    { nome: 'Unique', bandeira: 'Visa Infinite', cor: '#5C0A0A' },
+    { nome: 'Unlimited', bandeira: 'Mastercard Black', acabamento: 'black' },
+  ] },
+  { nome: 'Inter', cor: '#FF7A00', bandeira: 'Mastercard', pais: 'Brasil',
+    linhas: [
+    { nome: 'Gold', bandeira: 'Mastercard Gold' },
+    { nome: 'Platinum', bandeira: 'Mastercard Platinum', acabamento: 'platinum' },
+    { nome: 'Prime', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'Black Win', bandeira: 'Mastercard Black', acabamento: 'metal' },
+  ] },
+  { nome: 'C6 Bank', cor: '#242424', bandeira: 'Mastercard', pais: 'Brasil',
+    linhas: [
+    { nome: 'C6', bandeira: 'Mastercard' },
+    { nome: 'C6 Platinum', bandeira: 'Mastercard Platinum', acabamento: 'platinum' },
+    { nome: 'C6 Black', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'C6 Carbon', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'C6 Graphene', bandeira: 'Mastercard World Legend', acabamento: 'metal' },
+  ] },
+  { nome: 'XP', cor: '#000000', bandeira: 'Visa Infinite', pais: 'Brasil',
+    linhas: [
+    { nome: 'One', bandeira: 'Visa Infinite' },
+    { nome: 'Infinite', bandeira: 'Visa Infinite', acabamento: 'black' },
+    { nome: 'Legacy', bandeira: 'Visa Infinite', acabamento: 'metal' },
+    { nome: 'Privilege', bandeira: 'Visa Infinite', acabamento: 'black' },
+  ] },
+  { nome: 'BTG Pactual', cor: '#002B49', bandeira: 'Mastercard Black', pais: 'Brasil',
+    linhas: [
+    { nome: 'Gold', bandeira: 'Mastercard Gold', acabamento: 'gold' },
+    { nome: 'Platinum', bandeira: 'Mastercard Platinum', acabamento: 'platinum' },
+    { nome: 'Black', bandeira: 'Mastercard Black', acabamento: 'black' },
+    { nome: 'Ultrablue', bandeira: 'Mastercard Black', cor: '#0B2A6B' },
+    { nome: 'Ultrablue World Legend', bandeira: 'Mastercard World Legend', cor: '#0B2A6B', acabamento: 'metal' },
+  ] },
+  { nome: 'PicPay', cor: '#11C76F', bandeira: 'Mastercard', pais: 'Brasil' },
+  { nome: 'Mercado Pago', cor: '#009EE3', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'PagBank', cor: '#00A868', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Neon', cor: '#00C2E8', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Next', cor: '#00E35B', bandeira: 'Visa', textoDark: true, pais: 'Brasil' },
+  { nome: 'Banco Pan', cor: '#00AEEF', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Banco Original', cor: '#00A651', bandeira: 'Mastercard', pais: 'Brasil' },
+  { nome: 'Will Bank', cor: '#FFD500', bandeira: 'Mastercard', textoDark: true, pais: 'Brasil' },
+  { nome: 'Porto Bank', cor: '#0046C0', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Sicoob', cor: '#003641', bandeira: 'Mastercard', pais: 'Brasil' },
+  { nome: 'Sicredi', cor: '#3FA110', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Banrisul', cor: '#003B7A', bandeira: 'Visa', pais: 'Brasil' },
+  { nome: 'Nomad', cor: '#FFC400', bandeira: 'Visa', textoDark: true, pais: 'Brasil' },
+  // Exterior
+  { nome: 'American Express', cor: '#2E77BC', bandeira: 'American Express', pais: 'Exterior',
+    linhas: [
+    { nome: 'Green', bandeira: 'American Express', cor: '#2F6B4F' },
+    { nome: 'Gold Card', bandeira: 'American Express', acabamento: 'gold' },
+    { nome: 'The Platinum Card', bandeira: 'American Express', acabamento: 'platinum' },
+    { nome: 'Centurion', bandeira: 'American Express', acabamento: 'black' },
+  ] },
+  { nome: 'Chase', cor: '#117ACA', bandeira: 'Visa', pais: 'Exterior' },
+  { nome: 'Citi', cor: '#003B70', bandeira: 'Mastercard', pais: 'Exterior' },
+  { nome: 'Capital One', cor: '#004977', bandeira: 'Mastercard', pais: 'Exterior' },
+  { nome: 'HSBC', cor: '#DB0011', bandeira: 'Mastercard', pais: 'Exterior' },
+  { nome: 'Revolut', cor: '#0666EB', bandeira: 'Visa', pais: 'Exterior' },
+  { nome: 'Wise', cor: '#9FE870', bandeira: 'Visa', textoDark: true, pais: 'Exterior' },
+  { nome: 'Outro', cor: '#6B7280', bandeira: 'Outra', pais: 'Outro' },
+];
+
+// Bandeiras que o cartão pode escolher (o texto aparece escrito no cartão).
+export const CARTOES_BANDEIRAS = ['Visa', 'Mastercard', 'Elo', 'American Express', 'Hipercard', 'Diners Club', 'Discover', 'JCB', 'UnionPay'];
+
+// Acabamentos aceitos pela coluna cartoes.acabamento (CHECK da migration 016).
+export const CARTOES_ACABAMENTOS = [
+  { valor: 'padrao', nome: 'Padrão (cor do banco)' },
+  { valor: 'gold', nome: 'Gold' },
+  { valor: 'platinum', nome: 'Platinum' },
+  { valor: 'black', nome: 'Black' },
+  { valor: 'metal', nome: 'Metal' },
 ];
 
 export const VISIBILIDADE_OPCOES = ['Geral', 'Individual'];
