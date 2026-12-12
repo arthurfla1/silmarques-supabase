@@ -1,57 +1,58 @@
 import React, { useState, useMemo } from 'react';
 import { Card, SectionHeader, Select, Metric, ProgressBar, EmptyState } from '../components/ui';
-import { fmtMoney, fmtDate } from '../lib/constants';
+import { fmtMoney, fmtDate, faturaDoCartao } from '../lib/constants';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, CreditCard, DollarSign, PieChart as PieChartIcon, Activity } from 'lucide-react';
 
 const COLORS = ['#D32F2F','#1565C0','#2E7D32','#B8740A','#6A4C93','#00897B', '#E64A19', '#FBC02D', '#8E24AA', '#0097A7'];
 
-export function DashboardContasView({ contas, allContas, cartoes, investimentos, allInvestimentos }) {
-  const [periodo, setPeriodo] = useState('mes_atual');
+const NOMES_MES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const nomeMes = (aaaamm) => { const [a, m] = aaaamm.split('-'); return `${NOMES_MES[Number(m) - 1]}/${a}`; };
+const ultimoDia = (a, m) => new Date(a, m, 0).getDate();
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  // Helpers de Data
-  const getPeriodDates = (periodType) => {
-    const now = new Date();
-    let start, end, pastStart, pastEnd;
-
-    if (periodType === 'mes_atual') {
-      start = new Date(now.getFullYear(), now.getMonth(), 1);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-      pastStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      pastEnd = new Date(now.getFullYear(), now.getMonth(), 0);
-    } else if (periodType === 'mes_anterior') {
-      start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      end = new Date(now.getFullYear(), now.getMonth(), 0);
-      pastStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-      pastEnd = new Date(now.getFullYear(), now.getMonth() - 1, 0);
-    } else if (periodType === 'trimestre_atual') {
-      const quarterStartMonth = Math.floor(now.getMonth() / 3) * 3;
-      start = new Date(now.getFullYear(), quarterStartMonth, 1);
-      end = new Date(now.getFullYear(), quarterStartMonth + 3, 0);
-      pastStart = new Date(now.getFullYear(), quarterStartMonth - 3, 1);
-      pastEnd = new Date(now.getFullYear(), quarterStartMonth, 0);
-    } else if (periodType === 'ano_atual') {
-      start = new Date(now.getFullYear(), 0, 1);
-      end = new Date(now.getFullYear(), 11, 31);
-      pastStart = new Date(now.getFullYear() - 1, 0, 1);
-      pastEnd = new Date(now.getFullYear() - 1, 11, 31);
-    }
-
-    return { start, end, pastStart, pastEnd };
+/**
+ * Período do filtro -> { inicio, fim, inicioAnt, fimAnt } em AAAA-MM-DD (fim incluso).
+ * Valores: mes_atual, mes_anterior, trimestre_atual, ano_atual, tudo, m:AAAA-MM, a:AAAA
+ */
+export function datasDoPeriodo(periodo, hoje = new Date()) {
+  const ano = hoje.getFullYear(), mes = hoje.getMonth() + 1;
+  const mesInteiro = (a, m) => {
+    const d0 = new Date(a, m - 1, 1), ant = new Date(a, m - 2, 1);
+    return { inicio: iso(d0), fim: iso(new Date(a, m - 1, ultimoDia(a, m))), inicioAnt: iso(ant), fimAnt: iso(new Date(ant.getFullYear(), ant.getMonth(), ultimoDia(ant.getFullYear(), ant.getMonth() + 1))) };
   };
+  const anoInteiro = (a) => ({ inicio: `${a}-01-01`, fim: `${a}-12-31`, inicioAnt: `${a - 1}-01-01`, fimAnt: `${a - 1}-12-31` });
+  if (periodo === 'tudo') return { inicio: null, fim: null, inicioAnt: null, fimAnt: null };
+  if (periodo === 'mes_anterior') { const d = new Date(ano, mes - 2, 1); return mesInteiro(d.getFullYear(), d.getMonth() + 1); }
+  if (periodo === 'trimestre_atual') {
+    const t = Math.floor((mes - 1) / 3) * 3 + 1;
+    const ini = new Date(ano, t - 1, 1), fim = new Date(ano, t + 2, 0), iniAnt = new Date(ano, t - 4, 1), fimAnt = new Date(ano, t - 1, 0);
+    return { inicio: iso(ini), fim: iso(fim), inicioAnt: iso(iniAnt), fimAnt: iso(fimAnt) };
+  }
+  if (periodo === 'ano_atual') return anoInteiro(ano);
+  if (periodo?.startsWith('m:')) { const [a, m] = periodo.slice(2).split('-').map(Number); return mesInteiro(a, m); }
+  if (periodo?.startsWith('a:')) return anoInteiro(Number(periodo.slice(2)));
+  return mesInteiro(ano, mes); // mes_atual
+}
 
-  const dates = getPeriodDates(periodo);
+const dentro = (c, ini, fim) => !!c.vencimento && (!ini || c.vencimento >= ini) && (!fim || c.vencimento <= fim);
+
+export function DashboardContasView({ contas, allContas, cartoes, investimentos, allInvestimentos }) {
+  // Meses e anos que têm lançamentos (para o filtro), do mais novo para o mais antigo
+  const mesesComDados = useMemo(() => [...new Set(contas.filter(c => c.vencimento).map(c => String(c.vencimento).slice(0, 7)))].sort().reverse(), [contas]);
+  const anosComDados = useMemo(() => [...new Set(mesesComDados.map(m => m.slice(0, 4)))], [mesesComDados]);
+  // Abre no mês atual; se ele estiver vazio, no mês mais recente que tem lançamentos.
+  const [periodo, setPeriodo] = useState(() => {
+    const atual = iso(new Date()).slice(0, 7);
+    const meses = [...new Set(contas.filter(c => c.vencimento).map(c => String(c.vencimento).slice(0, 7)))].sort().reverse();
+    return meses.length && !meses.includes(atual) ? `m:${meses[0]}` : 'mes_atual';
+  });
+
+  const p = datasDoPeriodo(periodo);
 
   // Filtros
-  const contasCurrent = contas.filter(c => {
-    const d = new Date(c.vencimento + 'T00:00:00');
-    return d >= dates.start && d <= dates.end;
-  });
-
-  const contasPast = contas.filter(c => {
-    const d = new Date(c.vencimento + 'T00:00:00');
-    return d >= dates.pastStart && d <= dates.pastEnd;
-  });
+  const contasCurrent = contas.filter(c => dentro(c, p.inicio, p.fim));
+  const contasPast = p.inicioAnt ? contas.filter(c => dentro(c, p.inicioAnt, p.fimAnt)) : [];
 
   // Totais de Gastos
   const despesasCurrent = contasCurrent.filter(c => c.tipo_transacao !== 'receita' && c.tipo_transacao !== 'transferencia');
@@ -87,11 +88,12 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
 
   // Cartões e Limites
   const limiteTotal = cartoes.reduce((acc, c) => acc + Number(c.limite || 0), 0);
-  const limiteUsado = (allContas || contas).filter(c => c.cartao_id && c.status !== 'paga').reduce((acc, c) => acc + Number(c.valor), 0);
+  // Limite usado = faturas em aberto dos cartões mostrados (compras − estornos; pagamentos não entram)
+  const limiteUsado = cartoes.reduce((acc, cartao) => acc + faturaDoCartao(cartao.id, allContas || contas), 0);
   const limiteDisponivel = limiteTotal - limiteUsado;
 
   const barChartCartoes = cartoes.map(cartao => {
-    const gastoCartao = (allContas || contas).filter(c => c.cartao_id === cartao.id && c.status !== 'paga').reduce((acc, c) => acc + Number(c.valor), 0);
+    const gastoCartao = faturaDoCartao(cartao.id, allContas || contas);
     return {
       name: cartao.nome,
       Limite: Number(cartao.limite || 0),
@@ -111,11 +113,24 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
         <h3 style={{ fontSize: 18, color: 'var(--sm-text)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
           <Activity size={20} color="var(--sm-red)" /> Visão Geral
         </h3>
-        <Select value={periodo} onChange={e => setPeriodo(e.target.value)} style={{ width: 220 }}>
-          <option value="mes_atual">Mês Atual</option>
-          <option value="mes_anterior">Mês Anterior</option>
-          <option value="trimestre_atual">Trimestre Atual</option>
-          <option value="ano_atual">Ano Atual</option>
+        <Select aria-label="Período" value={periodo} onChange={e => setPeriodo(e.target.value)} style={{ width: 220 }}>
+          <optgroup label="Rápido">
+            <option value="mes_atual">Mês Atual</option>
+            <option value="mes_anterior">Mês Anterior</option>
+            <option value="trimestre_atual">Trimestre Atual</option>
+            <option value="ano_atual">Ano Atual</option>
+            <option value="tudo">Todo o período</option>
+          </optgroup>
+          {mesesComDados.length > 0 && (
+            <optgroup label="Meses com lançamentos">
+              {mesesComDados.map(m => <option key={m} value={`m:${m}`}>{nomeMes(m)}</option>)}
+            </optgroup>
+          )}
+          {anosComDados.length > 0 && (
+            <optgroup label="Anos">
+              {anosComDados.map(a => <option key={a} value={`a:${a}`}>Ano {a}</option>)}
+            </optgroup>
+          )}
         </Select>
       </div>
 
@@ -170,7 +185,7 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
         
         {/* Gráfico de Pizza: Categorias */}
         <Card style={{ padding: 20 }}>
-          <h4 style={{ margin: '0 0 16px 0', fontSize: 15, color: 'var(--sm-text)' }}>Distribuição de Gastos (Período Atual)</h4>
+          <h4 style={{ margin: '0 0 16px 0', fontSize: 15, color: 'var(--sm-text)' }}>Distribuição de Gastos (Período Selecionado)</h4>
           {pieData.length > 0 ? (
             <div style={{ height: 300 }}>
               <ResponsiveContainer width="100%" height="100%">
@@ -180,8 +195,8 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
                       <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(value) => fmtMoney(value)} />
-                  <Legend />
+                  <Tooltip formatter={(value) => fmtMoney(value)} contentStyle={{ background: 'var(--sm-surface)', border: '1px solid var(--sm-border)', borderRadius: 8, color: 'var(--sm-text)' }} itemStyle={{ color: 'var(--sm-text)' }} labelStyle={{ color: 'var(--sm-text-soft)' }} />
+                  <Legend wrapperStyle={{ color: 'var(--sm-text-soft)', fontSize: 12 }} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
@@ -197,12 +212,12 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
             <div style={{ height: 300 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barChartCartoes} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eee" />
-                  <XAxis type="number" tickFormatter={(v) => `R$${(v/1000).toFixed(0)}k`} />
-                  <YAxis type="category" dataKey="name" width={80} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(value) => fmtMoney(value)} />
-                  <Legend />
-                  <Bar dataKey="Limite" fill="#e0e0e0" radius={[0, 4, 4, 0]} barSize={12} />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--sm-border)" />
+                  <XAxis type="number" tickFormatter={(v) => `R$${(v/1000).toFixed(0)}k`} tick={{ fill: 'var(--sm-text-soft)', fontSize: 12 }} stroke="var(--sm-border)" />
+                  <YAxis type="category" dataKey="name" width={80} tick={{ fontSize: 12, fill: 'var(--sm-text-soft)' }} stroke="var(--sm-border)" />
+                  <Tooltip formatter={(value) => fmtMoney(value)} contentStyle={{ background: 'var(--sm-surface)', border: '1px solid var(--sm-border)', borderRadius: 8, color: 'var(--sm-text)' }} itemStyle={{ color: 'var(--sm-text)' }} labelStyle={{ color: 'var(--sm-text-soft)' }} />
+                  <Legend wrapperStyle={{ color: 'var(--sm-text-soft)', fontSize: 12 }} />
+                  <Bar dataKey="Limite" fill="var(--sm-text-faint)" radius={[0, 4, 4, 0]} barSize={12} />
                   <Bar dataKey="Usado" fill="var(--sm-red)" radius={[0, 4, 4, 0]} barSize={12} />
                 </BarChart>
               </ResponsiveContainer>
@@ -216,7 +231,7 @@ export function DashboardContasView({ contas, allContas, cartoes, investimentos,
 
       {/* Comparativo de Categorias detalhado */}
       <Card style={{ padding: 20 }}>
-         <h4 style={{ margin: '0 0 16px 0', fontSize: 15, color: 'var(--sm-text)' }}>Comparativo de Categorias (Atual vs Anterior)</h4>
+         <h4 style={{ margin: '0 0 16px 0', fontSize: 15, color: 'var(--sm-text)' }}>Comparativo de Categorias (Selecionado vs Anterior)</h4>
          <div style={{ display: 'grid', gap: 12 }}>
             {Object.keys(categoryCurrent).length > 0 ? (
               Object.keys(categoryCurrent).sort((a,b)=> categoryCurrent[b] - categoryCurrent[a]).map(cat => {

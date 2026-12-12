@@ -3,6 +3,7 @@ import { sb } from '../test/setup';
 import { HH } from '../test/fixtures';
 import { processarExtratoCSV, processarVariosExtratos, salvarTransacoesImportadas, parseValor, parseData } from './importer';
 import { paginasNubankExemplo } from '../test/nubankPdfFixture';
+import { lerExtratoPdfGenerico } from './extratoPdfGenerico';
 
 // Ler o PDF de verdade (pdf.js) fica fora destes testes: aqui o "PDF" já vem como texto com posições.
 const pdf = vi.hoisted(() => ({ paginas: null, erro: null }));
@@ -256,9 +257,9 @@ describe('processarExtratoCSV — vários bancos', () => {
     expect(sb().db.importacoes.at(-1).tipo_arquivo).toBe('pdf');
   });
 
-  it('PDF que não é extrato Nubank, PDF que não abre e Excel explicam o que fazer, sem registrar importação', async () => {
+  it('PDF sem lançamentos (sem chave da IA), PDF que não abre e Excel explicam o que fazer, sem registrar importação', async () => {
     pdf.paginas = [{ largura: 595, itens: [{ x: 50, y: 50, s: 'Extrato Banco Qualquer' }] }];
-    await expect(processarExtratoCSV(csv('outro.pdf', '%PDF'), HH)).rejects.toThrow(/só leio o extrato da conta Nubank/);
+    await expect(processarExtratoCSV(csv('outro.pdf', '%PDF'), HH)).rejects.toThrow(/Não encontrei lançamentos neste PDF/);
     pdf.erro = 'Invalid PDF structure';
     await expect(processarExtratoCSV(csv('quebrado.pdf', 'xx'), HH)).rejects.toThrow(/Não consegui abrir este PDF/);
     await expect(processarExtratoCSV(csv('extrato.xlsx', 'PK'), HH)).rejects.toThrow(/salve como CSV/);
@@ -438,5 +439,141 @@ describe('mesmo extrato importado em partes (1–15 e depois 1–30)', () => {
     const s = await salvarTransacoesImportadas(dois.transacoes.filter(t => !t.duplicada));
     expect(s.inseridas).toBe(3);
     expect(sb().db.contas.filter(c => (c.vencimento || '').startsWith('2026-03') && c.hash_dedup)).toHaveLength(7);
+  });
+});
+
+describe('PDF de qualquer banco', () => {
+  const L = (y, ...cels) => cels.map(([x, s]) => ({ x, y, w: s.length * 5, s }));
+  const itauLike = () => [{ largura: 595, itens: [
+    ...L(60, [380, 'FULANO DE TAL EXEMPLO']), ...L(72, [300, 'CPF: 111.222.333-44 agência: 1234 conta: 56789-0']),
+    ...L(120, [40, 'Extrato conta corrente']), ...L(130, [40, 'Período de visualização: 01/11/2026 até 30/11/2026']),
+    ...L(150, [40, 'Lançamentos futuros']),
+    ...L(170, [40, 'Data'], [100, 'Lançamentos'], [256, 'Descrição'], [416, 'Valor (R$)'], [500, 'Saldo (R$)']),
+    ...L(190, [40, '30/12/2026'], [100, 'SAÍDA'], [256, 'APLIC AUTOMAT'], [431, '-150,00']),
+    ...L(220, [40, 'Lançamentos']),
+    ...L(240, [40, 'Data'], [100, 'Lançamentos'], [256, 'Descrição'], [416, 'Valor (R$)'], [500, 'Saldo (R$)']),
+    ...L(260, [40, '20/11/2026'], [524, '64,00']),
+    ...L(280, [40, '20/11/2026'], [100, 'PAGAMENTO DE PIX QR'], [256, 'PADARIA EXEMPLO'], [436, '-10,00']),
+    ...L(296, [100, 'CODE']),
+    ...L(312, [40, '20/11/2026'], [100, 'PIX ENVIADO'], [256, 'FULANO DE TAL'], [436, '-100,00']),
+    ...L(328, [256, 'EXEMPLO']),
+    ...L(344, [40, '20/11/2026'], [100, 'RENDIMENTOS'], [256, 'REND PAGO APLIC AUT'], [446, '0,04']),
+    ...L(360, [40, '15/11/2026'], [524, '173,96']),
+    ...L(380, [40, '15/11/2026'], [100, 'PIX RECEBIDO'], [256, '44.575.690 CICLANO DA SILVA'], [436, '200,00']),
+    ...L(400, [40, '01/11/2026'], [524, '-26,04']),
+    ...L(440, [40, 'Posição consolidada']), ...L(460, [40, '(+) saldo em aplicação automática'], [500, 'R$ 98,99']),
+  ] }];
+
+  it('extrato tipo Itaú: ignora lançamentos futuros e resumo, junta texto quebrado por coluna e confere com os saldos', () => {
+    const r = lerExtratoPdfGenerico(itauLike());
+    expect(r.lancamentos.map(l => [l.data, l.descricao, l.valor, l.direcao])).toEqual([
+      ['2026-11-20', 'PAGAMENTO DE PIX QR CODE - PADARIA EXEMPLO', 10, 'saida'],
+      ['2026-11-20', 'PIX ENVIADO - FULANO DE TAL EXEMPLO', 100, 'saida'],
+      ['2026-11-20', 'RENDIMENTOS - REND PAGO APLIC AUT', 0.04, 'entrada'], // sem sinal num extrato que usa "-" na saída
+      ['2026-11-15', 'PIX RECEBIDO - CICLANO DA SILVA', 200, 'entrada'],
+    ]);
+    expect(r.conferencia).toMatchObject({ porSaldos: true, ok: true, trechos: 2, certos: 2, saldoInicial: -26.04, saldoFinal: 64 });
+    expect(r.titular).toBe('FULANO DE TAL EXEMPLO');
+    expect(r.banco.nome).toBe('Banco não identificado (PDF)');
+  });
+
+  it('Pix para o próprio titular vira transferência (não conta como gasto)', async () => {
+    pdf.paginas = itauLike();
+    const r = await processarExtratoCSV(csv('itau.pdf', '%PDF'), HH);
+    expect(r.transacoes.find(t => t.descricao.startsWith('PIX ENVIADO')).tipo_transacao).toBe('transferencia');
+    expect(r.transacoes.find(t => t.descricao.startsWith('PAGAMENTO DE PIX')).tipo_transacao).toBe('despesa');
+    expect(r.formato).toMatchObject({ tipo: 'pdf', leituraAutomatica: true, conferencia: { porSaldos: true, ok: true } });
+    expect(r.transacoes[0].origem_importacao).toBe('pdf');
+  });
+
+  it('fatura de cartão: datas sem ano (dezembro na fatura de janeiro), gasto sem sinal, pagamento negativo, ignora totais', () => {
+    const r = lerExtratoPdfGenerico([{ largura: 595, itens: [
+      ...L(40, [40, 'Banco Inter']), ...L(60, [40, 'Fatura do cartão']), ...L(80, [40, 'Vencimento: 10/01/2027']),
+      ...L(100, [40, 'Total da fatura'], [450, 'R$ 300,00']), ...L(120, [40, 'Pagamento mínimo'], [450, 'R$ 45,00']),
+      ...L(160, [40, '28/12'], [100, 'LOJA EXEMPLO'], [450, 'R$ 150,00']),
+      ...L(180, [40, '02/01'], [100, 'POSTO EXEMPLO PARCELA 2/3'], [450, 'R$ 100,00']),
+      ...L(200, [40, '05 JAN'], [100, 'RESTAURANTE EXEMPLO'], [450, 'R$ 50,00']),
+      ...L(220, [40, '06/01'], [100, 'PAGAMENTO EFETUADO'], [450, '-R$ 400,00']),
+    ] }]);
+    expect(r.ehCartao).toBe(true);
+    expect(r.banco.nome).toBe('Inter (PDF, fatura)');
+    expect(r.lancamentos.map(l => [l.data, l.descricao, l.valor, l.direcao])).toEqual([
+      ['2026-12-28', 'LOJA EXEMPLO', 150, 'saida'],
+      ['2027-01-02', 'POSTO EXEMPLO PARCELA 2/3', 100, 'saida'],
+      ['2027-01-05', 'RESTAURANTE EXEMPLO', 50, 'saida'],
+      ['2027-01-06', 'PAGAMENTO EFETUADO', 400, 'entrada'],
+    ]);
+  });
+
+  it('extrato agrupado por dia ("Segunda, 3 de novembro de 2026") com valor "-R$ 50,00"', () => {
+    const r = lerExtratoPdfGenerico([{ largura: 595, itens: [
+      ...L(60, [40, 'Extrato de conta']), ...L(80, [40, 'Segunda, 3 de novembro de 2026']),
+      ...L(100, [60, 'Pix enviado: Mercado Exemplo'], [450, '-R$ 50,00']),
+      ...L(120, [60, 'Pix recebido: Fulano Exemplo'], [450, 'R$ 30,00']),
+      ...L(140, [40, 'Terça, 4 de novembro de 2026']),
+      ...L(160, [60, 'Compra no débito: Farmácia Exemplo'], [450, '-R$ 20,00']),
+      ...L(180, [60, 'Tarifa mensal'], [450, '-R$ 5,00']),
+    ] }]);
+    expect(r.lancamentos.map(l => [l.data, l.descricao, l.valor, l.direcao])).toEqual([
+      ['2026-11-03', 'Pix enviado: Mercado Exemplo', 50, 'saida'],
+      ['2026-11-03', 'Pix recebido: Fulano Exemplo', 30, 'entrada'],
+      ['2026-11-04', 'Compra no débito: Farmácia Exemplo', 20, 'saida'],
+      ['2026-11-04', 'Tarifa mensal', 5, 'saida'],
+    ]);
+  });
+
+  it('colunas Crédito/Débito (tipo Bradesco/Santander) decidem entrada e saída pela posição', () => {
+    const r = lerExtratoPdfGenerico([{ largura: 595, itens: [
+      ...L(60, [40, 'Bradesco']), ...L(70, [40, 'Extrato de conta corrente']),
+      ...L(100, [40, 'Data'], [100, 'Histórico'], [330, 'Crédito (R$)'], [420, 'Débito (R$)'], [510, 'Saldo (R$)']),
+      ...L(120, [40, '03/11/2026'], [100, 'TRANSFERENCIA PIX'], [430, '300,00'], [515, '1.700,00']),
+      ...L(140, [40, '05/11/2026'], [100, 'PIX RECEBIDO'], [340, '1.000,00'], [515, '2.700,00']),
+    ] }]);
+    expect(r.banco.nome).toBe('Bradesco (PDF)');
+    expect(r.lancamentos.map(l => [l.descricao, l.valor, l.direcao])).toEqual([
+      ['TRANSFERENCIA PIX', 300, 'saida'], ['PIX RECEBIDO', 1000, 'entrada'],
+    ]);
+  });
+
+  it('diferença que vai e volta entre dois trechos (aplicação automática não listada) não invalida o período', () => {
+    const r = lerExtratoPdfGenerico([{ largura: 595, itens: [
+      ...L(40, [40, 'Data'], [100, 'Lançamentos'], [416, 'Valor (R$)'], [500, 'Saldo (R$)']),
+      ...L(60, [40, '03/11/2026'], [524, '50,00']),
+      ...L(80, [40, '03/11/2026'], [100, 'COMPRA DEBITO LOJA'], [436, '-10,00']),
+      ...L(100, [40, '02/11/2026'], [524, '100,00']), // aqui o banco tirou 40 para a aplicação automática...
+      ...L(120, [40, '02/11/2026'], [100, 'PIX RECEBIDO'], [436, '20,00']),
+      ...L(140, [40, '01/11/2026'], [524, '40,00']), // ...e devolveu 40 depois
+    ] }]);
+    expect(r.conferencia).toMatchObject({ ok: true, trechos: 2, certos: 0 });
+  });
+
+  it('PDF sem lançamentos e com chave da IA: a IA lê o texto sem CPF/agência e o resultado vem marcado', async () => {
+    vi.stubEnv('VITE_GEMINI_API_KEY', 'chave-teste');
+    gemini.resposta = JSON.stringify({ fatura: false, lancamentos: [
+      { data: '2026-11-03', descricao: 'Pix enviado Mercado', valor: 50, direcao: 'saida' },
+      { data: 'ontem', descricao: 'inválido', valor: 1, direcao: 'saida' },
+    ] });
+    pdf.paginas = [{ largura: 595, itens: [{ x: 40, y: 40, s: 'Cliente: Fulano CPF 111.222.333-44 Agência: 1234 Conta: 5678-9' }, { x: 40, y: 60, s: 'mov. 3 nov Pix enviado Mercado 50 reais' }] }];
+    const r = await processarExtratoCSV(csv('estranho.pdf', '%PDF'), HH);
+    expect(gemini.prompts[0]).not.toMatch(/111\.222\.333-44|Agência: 1234|5678-9/);
+    expect(r.transacoes.map(t => [t.vencimento, t.descricao, t.valor])).toEqual([['2026-11-03', 'Pix enviado Mercado', 50]]);
+    expect(r.formato).toMatchObject({ lidoPorIA: true, leituraAutomatica: true });
+  });
+});
+
+describe('extrato de conta x fatura de cartão na hora de gravar', () => {
+  it('extrato da conta entra como pago e sem cartão, mesmo com cartão escolhido na tela', async () => {
+    const r = await processarExtratoCSV(csv('conta.csv', 'Data,Valor,Identificador,Descrição\n01/11/2026,-50,a,Padaria\n02/11/2026,300,b,Pix recebido\n'), HH, null, 'Geral', 'cartao-1');
+    expect(r.formato.ehCartao).toBe(false);
+    r.transacoes.forEach(t => expect(t).toMatchObject({ status: 'paga', cartao_id: null }));
+  });
+  it('fatura do cartão continua pendente e ligada ao cartão escolhido', async () => {
+    const r = await processarExtratoCSV(csv('fatura.csv', 'date,title,amount\n2026-11-01,Loja,50\n'), HH, null, 'Geral', 'cartao-1');
+    expect(r.transacoes[0]).toMatchObject({ status: 'pendente', cartao_id: 'cartao-1' });
+  });
+  it('PDF da conta Nubank também entra como pago e sem cartão', async () => {
+    pdf.paginas = paginasNubankExemplo();
+    const r = await processarExtratoCSV(csv('Nubank Extrato.pdf', '%PDF'), HH, null, 'Individual', 'cartao-1');
+    r.transacoes.forEach(t => expect(t).toMatchObject({ status: 'paga', cartao_id: null }));
   });
 });

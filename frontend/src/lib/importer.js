@@ -1,4 +1,5 @@
 import { extrairPaginasPdf, pareceExtratoNubank, lerExtratoNubankPDF } from './extratoPdf';
+import { lerExtratoPdfGenerico, tirarDadosPessoais } from './extratoPdfGenerico';
 import { lerTextoDoArquivo, lerExtrato, tipoDoLancamento, formaDoLancamento, categoriaDoBanco, normalizar, parseValor, parseData } from './extratos';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase } from './supabase';
@@ -36,10 +37,21 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
     } catch {
       throw new Error('Não consegui abrir este PDF. Se ele tiver senha, exporte de novo sem senha, ou use CSV/OFX.');
     }
-    if (!pareceExtratoNubank(paginas)) {
-      throw new Error('Por enquanto, em PDF só leio o extrato da conta Nubank. Para os outros bancos (e para a fatura do cartão), exporte o extrato em CSV ou OFX no app ou site do banco.');
+    if (pareceExtratoNubank(paginas)) {
+      extrato = lerExtratoNubankPDF(paginas); // layout conhecido, conferido com o resumo do PDF
+    } else {
+      extrato = lerExtratoPdfGenerico(paginas); // qualquer banco: data + valor por linha
+      if (extrato.lancamentos.length === 0) {
+        const model = criarModeloGemini();
+        if (!model) {
+          throw new Error('Não encontrei lançamentos neste PDF. Se ele for uma imagem (escaneado), exporte de novo pelo app ou site do banco, ou use CSV/OFX.');
+        }
+        extrato = await lerPdfComIA(paginas, model, extrato);
+        if (extrato.lancamentos.length === 0) {
+          throw new Error('Nem a leitura automática nem a IA encontraram lançamentos neste PDF. Exporte em CSV ou OFX pelo app ou site do banco.');
+        }
+      }
     }
-    extrato = lerExtratoNubankPDF(paginas);
   } else {
     const texto = await lerTextoDoArquivo(file);
     extrato = lerExtrato(texto, { nomeArquivo: file.name, cartao: !!defaultCartao });
@@ -65,7 +77,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
     data: l.data,
     descricao: l.descricao,
     valor: Math.round(l.valor * 100) / 100,
-    tipo_transacao: tipoDoLancamento(l, extrato.ehCartao),
+    tipo_transacao: tipoDoLancamento(l, extrato.ehCartao, extrato.titular),
     forma: formaDoLancamento(l, extrato.ehCartao),
     categoriaBanco: categoriaDoBanco(l.categoriaBanco),
   }));
@@ -103,16 +115,7 @@ export async function processarExtratoCSV(file, householdId, defaultResponsavel,
   // 5. Classificação
   const { data: regras } = await supabase.from('regras_classificacao').select('*').eq('household_id', householdId);
   
-  let genAI = null;
-  let model = null;
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (apiKey) {
-    genAI = new GoogleGenerativeAI(apiKey);
-    model = genAI.getGenerativeModel({ 
-      model: "gemini-flash-latest",
-      generationConfig: { responseMimeType: "application/json" }
-    });
-  }
+  const model = criarModeloGemini();
 
   const matchMap = {
     'agua': '💧 Água', 'energia': '⚡ Energia', 'internet': '🌐 Internet',
@@ -206,7 +209,7 @@ ${bloco.map(x => `- ${x.descricao}`).join('\n')}`;
   }
 
   // 3. Montar array final
-  const origem = extrato.banco && extrato.banco.id !== 'ofx' ? `${extrato.banco.id}_${extrato.formato}` : extrato.formato;
+  const origem = extrato.banco && !['ofx', 'pdf'].includes(extrato.banco.id) ? `${extrato.banco.id}_${extrato.formato}` : extrato.formato;
   let duplicados = 0;
   const resultados = paraInserir.map(({ t, categoria, confirmada }) => {
     const chave = chaveDuplicata(t.data, t.descricao, t.valor);
@@ -219,11 +222,13 @@ ${bloco.map(x => `- ${x.descricao}`).join('\n')}`;
       categoria: categoria,
       valor: t.valor,
       vencimento: t.data,
-      status: 'pendente',
+      // Extrato de conta = já aconteceu (paga). Fatura de cartão = em aberto até pagar a fatura.
+      status: extrato.ehCartao ? 'pendente' : 'paga',
       forma: t.forma,
       responsavel: defaultResponsavel || null,
       visibilidade: defaultVisibilidade || 'Geral',
-      cartao_id: defaultCartao || null,
+      // Só fatura de cartão é ligada ao cartão escolhido; extrato da conta corrente não.
+      cartao_id: extrato.ehCartao ? (defaultCartao || null) : null,
       tipo_transacao: t.tipo_transacao,
       natureza_custo: t.tipo_transacao === 'despesa' ? 'variavel' : null,
       hash_dedup: t.hash,
@@ -249,6 +254,8 @@ function resumoFormato(extrato) {
     ehCartao: extrato.ehCartao,
     total: extrato.lancamentos.length,
     conferencia: extrato.conferencia || null,
+    leituraAutomatica: !!extrato.leituraAutomatica,
+    lidoPorIA: !!extrato.lidoPorIA,
   };
 }
 
@@ -321,4 +328,54 @@ export async function salvarTransacoesImportadas(transacoes, { tamanhoBloco = 20
     onProgresso?.(Math.min(i + tamanhoBloco, transacoes.length), transacoes.length);
   }
   return { hashesSalvos, inseridas, erro: null };
+}
+
+function criarModeloGemini() {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) return null;
+  return new GoogleGenerativeAI(apiKey).getGenerativeModel({
+    model: 'gemini-flash-latest',
+    generationConfig: { responseMimeType: 'application/json' },
+  });
+}
+
+/**
+ * Último recurso para PDF de layout que a leitura automática não entendeu: manda o TEXTO
+ * (sem CPF, CNPJ, agência e conta) para a IA montar a lista. Vem marcado para conferir.
+ */
+async function lerPdfComIA(paginas, model, base) {
+  const linhas = paginas.flatMap(p => {
+    const itens = [...p.itens].sort((a, b) => a.y - b.y || a.x - b.x);
+    const out = [];
+    for (const it of itens) {
+      const ult = out[out.length - 1];
+      if (ult && Math.abs(ult.y - it.y) <= 3) ult.t += '  ' + it.s; else out.push({ y: it.y, t: it.s });
+    }
+    return out.map(l => tirarDadosPessoais(l.t)).filter(Boolean);
+  });
+  const lancamentos = [];
+  let ehCartao = false;
+  for (let i = 0; i < linhas.length; i += 250) {
+    const prompt = `Abaixo está o texto de um extrato bancário ou fatura de cartão brasileiro, linha a linha.
+Extraia SOMENTE os lançamentos realizados (ignore saldos, totais, limites, resumos e lançamentos futuros).
+Responda APENAS com JSON: {"fatura": true|false, "lancamentos": [{"data": "AAAA-MM-DD", "descricao": "texto", "valor": 12.34, "direcao": "entrada"|"saida"}]}
+"valor" é sempre positivo; "direcao" é "saida" para gasto/débito/pagamento feito e "entrada" para crédito/recebimento/estorno.
+
+${linhas.slice(i, i + 250).join('\n')}`;
+    try {
+      const r = await model.generateContent(prompt);
+      const json = JSON.parse(r.response.text().trim().replace(/^```(json)?|```$/g, '').trim());
+      if (json.fatura) ehCartao = true;
+      for (const l of json.lancamentos || []) {
+        const data = parseData(l.data);
+        const valor = Math.abs(Number(l.valor));
+        if (!data || !valor || !l.descricao) continue;
+        lancamentos.push({ data, descricao: tirarDadosPessoais(String(l.descricao)).slice(0, 140), valor: Math.round(valor * 100) / 100, direcao: l.direcao === 'entrada' ? 'entrada' : 'saida', categoriaBanco: null });
+      }
+    } catch (e) {
+      console.error('IA não conseguiu ler o PDF:', e);
+    }
+  }
+  return { ...base, lancamentos, ehCartao, lidoPorIA: true, leituraAutomatica: true, conferencia: null,
+    banco: { ...base.banco, nome: base.banco.nome.replace('(PDF', '(PDF lido pela IA') } };
 }

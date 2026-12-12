@@ -826,7 +826,7 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
       {step === 1 ? (
         <>
           <div style={{ fontSize: 13.5, color: 'var(--sm-text-soft)', marginBottom: 4 }}>
-            Envie o extrato ou a fatura exportados pelo banco em <strong>CSV</strong> ou <strong>OFX</strong> (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Santander, Caixa, C6, Mercado Pago, XP e outros), ou o <strong>PDF do extrato da conta Nubank</strong>. O sistema reconhece o formato, separa entradas e saídas e sugere a categoria de cada lançamento.
+            Envie o extrato ou a fatura exportados pelo banco em <strong>CSV</strong> ou <strong>OFX</strong> (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Santander, Caixa, C6, Mercado Pago, XP e outros), ou em <strong>PDF</strong> (extrato ou fatura de qualquer banco; quando o PDF mostra saldos, a leitura é conferida com eles). O sistema reconhece o formato, separa entradas e saídas e sugere a categoria de cada lançamento.
           </div>
           {errorFile && <ErrorBanner message={errorFile} />}
           
@@ -851,7 +851,7 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
             </div>
             {cartoes && cartoes.length > 0 && (
               <div style={{ flex: '1 1 200px' }}>
-                <Field label="Vincular Cartão (Opcional)">
+                <Field label="Vincular Cartão (só para fatura de cartão)">
                   <Select value={defaultCartao} onChange={e => setDefaultCartao(e.target.value)}>
                     <option value="">Nenhum cartão</option>
                     {cartoes.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
@@ -891,7 +891,7 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
                   {files.length === 0 ? 'Clique para buscar ou arraste os arquivos aqui' : files.length === 1 ? files[0].name : `${files.length} arquivos selecionados`}
                 </span>
                 <span style={{ fontSize: 11.5, color: 'var(--sm-text-faint)' }}>
-                  Um ou vários arquivos .csv ou .ofx do banco, ou PDFs da conta Nubank (ex.: todos os meses de uma vez)
+                  Um ou vários arquivos .csv, .ofx ou .pdf do banco (ex.: todos os meses de uma vez)
                 </span>
               </div>
             </div>
@@ -939,7 +939,21 @@ function ImportExtratoForm({ familia, cartoes, contasExistentes, onImport, onClo
                 ))}
               </div>
             )}
-            {preview.formato?.conferencia?.ok !== undefined && (
+            {preview.formato?.conferencia?.porSaldos && (
+              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: preview.formato.conferencia.ok ? 'var(--sm-green, #16a34a)' : 'var(--sm-red)' }}>
+                {preview.formato.conferencia.ok
+                  ? <>✓ Conferido com os saldos do próprio extrato: de {fmtMoney(preview.formato.conferencia.saldoInicial)} a {fmtMoney(preview.formato.conferencia.saldoFinal)}, a soma dos lançamentos lidos fecha.</>
+                  : <>⚠️ A soma lida não fecha com os saldos do extrato (de {fmtMoney(preview.formato.conferencia.saldoInicial)} a {fmtMoney(preview.formato.conferencia.saldoFinal)}). Confira antes de salvar.</>}
+              </p>
+            )}
+            {preview.formato?.leituraAutomatica && !preview.formato?.conferencia && (
+              <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: 'var(--sm-amber)' }}>
+                {preview.formato.lidoPorIA
+                  ? '⚠️ Este PDF foi lido pela IA (sem CPF e dados de conta). Confira datas e valores antes de salvar.'
+                  : '⚠️ Leitura automática de um PDF sem saldos para conferir. Revise datas e valores antes de salvar.'}
+              </p>
+            )}
+            {preview.formato?.conferencia?.ok !== undefined && !preview.formato?.conferencia?.porSaldos && (
               <p data-testid="conferencia-extrato" style={{ fontSize: 13, marginTop: 4, color: preview.formato.conferencia.ok ? 'var(--sm-green, #16a34a)' : 'var(--sm-red)' }}>
                 {preview.formato.conferencia.ok
                   ? <>✓ Conferido com o resumo do extrato: entradas {fmtMoney(preview.formato.conferencia.somaEntradas)} e saídas {fmtMoney(preview.formato.conferencia.somaSaidas)} batem com o PDF.</>
@@ -2590,7 +2604,7 @@ export function RelatoriosPage() {
             <div style={{ width:'100%', height:240 }}>
               <ResponsiveContainer><BarChart data={rel.gastos_por_categoria_contas} layout="vertical" margin={{ left:10, right:10 }}>
                 <XAxis type="number" tick={{ fontSize:11 }} tickFormatter={fmtV}/><YAxis type="category" dataKey="name" width={90} tick={{ fontSize:11 }}/>
-                <Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8 }}/><Bar dataKey="valor" fill="#D32F2F" radius={[0,4,4,0]}/>
+                <Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8, background:'var(--sm-surface)', border:'1px solid var(--sm-border)', color:'var(--sm-text)' }} itemStyle={{ color:'var(--sm-text)' }}/><Bar dataKey="valor" fill="#D32F2F" radius={[0,4,4,0]}/>
               </BarChart></ResponsiveContainer>
             </div>
           </Card>
@@ -2602,7 +2616,7 @@ export function RelatoriosPage() {
               <ResponsiveContainer><PieChart>
                 <Pie data={rel.valor_patrimonio_por_categoria} dataKey="valor" nameKey="name" cx="50%" cy="50%" outerRadius={85} label={({name})=>name}>
                   {rel.valor_patrimonio_por_categoria.map((_,i)=><Cell key={i} fill={COLORS[i%COLORS.length]}/>)}
-                </Pie><Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8 }}/>
+                </Pie><Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8, background:'var(--sm-surface)', border:'1px solid var(--sm-border)', color:'var(--sm-text)' }} itemStyle={{ color:'var(--sm-text)' }}/>
               </PieChart></ResponsiveContainer>
             </div>
           </Card>
@@ -2613,7 +2627,7 @@ export function RelatoriosPage() {
             <div style={{ width:'100%', height:240 }}>
               <ResponsiveContainer><BarChart data={rel.gastos_por_veiculo}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--sm-border)"/><XAxis dataKey="name" tick={{ fontSize:11 }}/><YAxis tick={{ fontSize:11 }} tickFormatter={fmtV}/>
-                <Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8 }}/><Bar dataKey="valor" fill="#1565C0" radius={[4,4,0,0]}/>
+                <Tooltip formatter={v=>fmtMoney(v)} contentStyle={{ fontSize:12, borderRadius:8, background:'var(--sm-surface)', border:'1px solid var(--sm-border)', color:'var(--sm-text)' }} itemStyle={{ color:'var(--sm-text)' }}/><Bar dataKey="valor" fill="#1565C0" radius={[4,4,0,0]}/>
               </BarChart></ResponsiveContainer>
             </div>
           </Card>
@@ -2624,7 +2638,7 @@ export function RelatoriosPage() {
             <div style={{ width:'100%', height:240 }}>
               <ResponsiveContainer><BarChart data={rel.tempo_por_ambiente}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--sm-border)"/><XAxis dataKey="name" tick={{ fontSize:11 }}/><YAxis tick={{ fontSize:11 }} tickFormatter={v=>`${v}min`}/>
-                <Tooltip formatter={v=>`${v} min`} contentStyle={{ fontSize:12, borderRadius:8 }}/><Bar dataKey="valor" fill="#2E7D32" radius={[4,4,0,0]}/>
+                <Tooltip formatter={v=>`${v} min`} contentStyle={{ fontSize:12, borderRadius:8, background:'var(--sm-surface)', border:'1px solid var(--sm-border)', color:'var(--sm-text)' }} itemStyle={{ color:'var(--sm-text)' }}/><Bar dataKey="valor" fill="#2E7D32" radius={[4,4,0,0]}/>
               </BarChart></ResponsiveContainer>
             </div>
           </Card>
